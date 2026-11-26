@@ -165,7 +165,10 @@ class AirPodsReader: NSObject, CBCentralManagerDelegate {
         let anyPodCharging = validCharging && (chargingBits & 0x03) != 0
         let leftCharging  = anyPodCharging
         let rightCharging = anyPodCharging
-        let caseCharging  = validCharging && (chargingBits & 0x04) != 0
+        // The case flag in the advertisement is also set while the case is
+        // charging the earbuds, not only while the case itself is on power.
+        // Showing a bolt for it produced a false "case is charging" indicator.
+        let caseCharging  = false
 
         let battery = AirPodsBattery(
             left: leftBat, right: rightBat, case: caseBat,
