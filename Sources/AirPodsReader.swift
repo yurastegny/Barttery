@@ -38,6 +38,9 @@ class AirPodsReader: NSObject, CBCentralManagerDelegate {
     private var plistLevels: PlistLevels?
     private var lastBattery: AirPodsBattery?
     private var lastPublishedAt = Date.distantPast
+    private var lastBatteryAt = Date.distantPast
+    private var lastPlistReadingAt = Date.distantPast
+    private var lastDataAt = Date.distantPast
     private static let caseLogger = Logger(subsystem: "me.yura.barttery", category: "AirPodsCase")
     private var lastCaseDiagnostic: String?
     private var lastCaseDiagnosticAt = Date.distantPast
@@ -46,6 +49,11 @@ class AirPodsReader: NSObject, CBCentralManagerDelegate {
         let left: Int?
         let right: Int?
         let cas: Int?
+    }
+
+    private struct PlistReading {
+        let levels: PlistLevels
+        let updatedAt: Date
     }
 
     func startMonitoring() {
@@ -175,6 +183,8 @@ class AirPodsReader: NSObject, CBCentralManagerDelegate {
             leftCharging: leftCharging, rightCharging: rightCharging, caseCharging: caseCharging
         )
         let now = Date()
+        lastBatteryAt = now
+        lastDataAt = now
         // Refresh an unchanged reading only when a real advertisement arrives.
         guard !battery.isEqual(to: lastBattery) || now.timeIntervalSince(lastPublishedAt) >= 180 else { return }
         lastBattery = battery
@@ -241,15 +251,42 @@ class AirPodsReader: NSObject, CBCentralManagerDelegate {
         // connection session). Parse $objects directly to find the one with the highest
         // lstS (CFAbsoluteTime last-seen), then read btyl (battery level 0–1) from it.
         // Field names: bale=left, bari=right, baca=case (ba+le/ri/ca abbreviations).
-        if let levels = plistLevelsFromArchive(outerData) {
-            plistLevels = levels
+        if let reading = plistLevelsFromArchive(outerData) {
+            plistLevels = reading.levels
+            publishPlistReading(reading)
             return
         }
 
         plistLevels = nil
     }
 
-    private func plistLevelsFromArchive(_ data: Data) -> PlistLevels? {
+    /// audioaccessoryd refreshes the plist even when AirPods stop advertising
+    /// over BLE. Publish a newly timestamped reading so the menu does not show
+    /// an old update time while macOS has fresh battery data.
+    private func publishPlistReading(_ reading: PlistReading) {
+        guard reading.updatedAt > lastPlistReadingAt,
+              reading.updatedAt > lastDataAt,
+              Date().timeIntervalSince(reading.updatedAt) <= staleTimeout else { return }
+        lastPlistReadingAt = reading.updatedAt
+        lastDataAt = reading.updatedAt
+
+        let chargingFresh = Date().timeIntervalSince(lastBatteryAt) < 60
+        let base = chargingFresh ? lastBattery : nil
+        let battery = AirPodsBattery(
+            left: reading.levels.left ?? base?.left,
+            right: reading.levels.right ?? base?.right,
+            case: reading.levels.cas ?? base?.case,
+            leftCharging: base?.leftCharging ?? false,
+            rightCharging: base?.rightCharging ?? false,
+            caseCharging: false
+        )
+        guard battery.left != nil || battery.right != nil || battery.case != nil else { return }
+        lastBattery = battery
+        lastPublishedAt = Date()
+        onUpdate?(battery)
+    }
+
+    private func plistLevelsFromArchive(_ data: Data) -> PlistReading? {
         guard let archive = try? PropertyListSerialization.propertyList(
                 from: data, options: [], format: nil) as? NSDictionary,
               let objects = archive["$objects"] as? NSArray
@@ -297,7 +334,9 @@ class AirPodsReader: NSObject, CBCentralManagerDelegate {
             bestLevels = PlistLevels(left: level("bale"), right: level("bari"), cas: level("baca"))
         }
 
-        return bestLevels
+        guard let levels = bestLevels, bestLstS > 0 else { return nil }
+        return PlistReading(levels: levels,
+                            updatedAt: Date(timeIntervalSinceReferenceDate: bestLstS))
     }
 
     // MARK: - Bluetooth connect / disconnect
