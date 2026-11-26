@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 
 /// Shared by the menu bar app and the sandboxed WidgetKit extension.
 struct WidgetBatteryDevice: Codable, Equatable, Identifiable {
@@ -112,6 +113,7 @@ enum WidgetBatteryLayout: String, CaseIterable {
 }
 
 enum WidgetSnapshotStore {
+    private static let logger = Logger(subsystem: "me.yura.barttery", category: "Widget")
     static let appGroup = "group.me.yura.barttery"
     static let widgetKind = "BartteryBatteries"
 
@@ -121,11 +123,24 @@ enum WidgetSnapshotStore {
     }
 
     static func read(from url: URL? = fileURL) -> WidgetBatterySnapshot {
-        guard let url,
-              let data = try? Data(contentsOf: url),
-              let snapshot = try? JSONDecoder().decode(WidgetBatterySnapshot.self, from: data)
-        else { return .empty }
-        return snapshot
+        guard let url else {
+            logger.error("Widget read failed: App Group container unavailable")
+            return .empty
+        }
+        do {
+            let data = try Data(contentsOf: url)
+            do {
+                let snapshot = try JSONDecoder().decode(WidgetBatterySnapshot.self, from: data)
+                logger.notice("Widget read: count=\(snapshot.devices.count, privacy: .public) writtenAt=\(snapshot.writtenAt.timeIntervalSince1970, privacy: .public)")
+                return snapshot
+            } catch {
+                logger.error("Widget could not decode snapshot")
+            }
+        } catch {
+            let failure = error as NSError
+            logger.error("Widget could not read snapshot: \(failure.domain, privacy: .public) code=\(failure.code, privacy: .public)")
+        }
+        return .empty
     }
 
     static func write(_ snapshot: WidgetBatterySnapshot, to url: URL? = fileURL) throws {

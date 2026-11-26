@@ -91,7 +91,8 @@ struct MenuContentView: View {
                               battery: mac.level, state: mac.state, device: .mac)
                 }
                 if let pods = monitor.airPodsBattery {
-                    AirPodsRow(name: monitor.airPodsName, battery: pods)
+                    AirPodsRow(name: monitor.airPodsName, battery: pods,
+                               updatedAt: monitor.syncTimes[BatteryDevice.airPods.rawValue])
                 }
                 ForEach(monitor.accessories, id: \.name) { acc in
                     AccessoryRow(accessory: acc)
@@ -392,8 +393,10 @@ struct BatteryBar: View {
 struct AirPodsRow: View {
     let name: String
     let battery: AirPodsBattery
+    let updatedAt: Date?
 
     @State private var expanded = false
+    @State private var caseExpanded = false
 
     var body: some View {
         VStack(spacing: 18) {
@@ -416,7 +419,15 @@ struct AirPodsRow: View {
                                     Text(podsLevelText).font(.system(size: 17, weight: .regular))
                                 }
                             }
-                            BatteryBar(level: barLevel).frame(height: 1)
+                             BatteryBar(level: barLevel).frame(height: 1)
+                             TimelineView(.periodic(from: .now, by: 60)) { context in
+                                 if let updatedAt,
+                                    context.date.timeIntervalSince(updatedAt) >= WidgetBatterySnapshot.staleInterval {
+                                     Text("Last known charge")
+                                         .font(.caption)
+                                         .foregroundStyle(.secondary)
+                                 }
+                             }
                         }
                     }
                     .contentShape(Rectangle())
@@ -434,26 +445,42 @@ struct AirPodsRow: View {
             }
 
             if let caseLevel = battery.case {
-                HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    Image(systemName: isPro ? "airpodspro.chargingcase.wireless" : "airpods.chargingcase")
-                        .font(.system(size: 17, weight: .regular))
-                        .foregroundColor(.primary)
-                        .frame(width: 26, height: 20, alignment: .center)
-
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack {
-                            Text("\(name) Case").font(.system(size: 17, weight: .regular))
-                            Spacer()
-                            HStack(spacing: 6) {
-                                Image(systemName: "bolt.fill")
-                                    .font(.system(size: 12, weight: .medium))
-                                    .opacity(battery.caseCharging ? 1 : 0)
-                                Text("\(caseLevel)%").font(.system(size: 17, weight: .regular))
-                            }
+                VStack(alignment: .leading, spacing: 8) {
+                    caseRow(level: caseLevel)
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            withAnimation(popupExpandAnimation) { caseExpanded.toggle() }
                         }
-                        BatteryBar(level: caseLevel).frame(height: 1)
+                    if caseExpanded {
+                        NotificationThresholdRow(device: .airPodsCase)
+                            .padding(.leading, 38)
+                            .padding(.top, -2)
+                            .transition(.opacity)
                     }
                 }
+            }
+        }
+    }
+
+    private func caseRow(level: Int) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Image(systemName: isPro ? "airpodspro.chargingcase.wireless" : "airpods.chargingcase")
+                .font(.system(size: 17, weight: .regular))
+                .foregroundColor(.primary)
+                .frame(width: 26, height: 20, alignment: .center)
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text("\(name) Case").font(.system(size: 17, weight: .regular))
+                    Spacer()
+                    HStack(spacing: 6) {
+                        Image(systemName: "bolt.fill")
+                            .font(.system(size: 12, weight: .medium))
+                            .opacity(battery.caseCharging ? 1 : 0)
+                        Text("\(level)%").font(.system(size: 17, weight: .regular))
+                    }
+                }
+                BatteryBar(level: level).frame(height: 1)
             }
         }
     }
@@ -564,7 +591,7 @@ struct NotificationThresholdRow: View {
                 }
             }
             HStack(spacing: 6) {
-                ForEach((device == .airPods || device == .headphones) ? [20] : [20, 80, 100], id: \.self) { threshold in
+                ForEach(device == .headphones ? [20] : [20, 80, 100], id: \.self) { threshold in
                     ThresholdToggleButton(
                         label: threshold == 20 ? "↓20%" : threshold == 80 ? "↑80%" : "100%",
                         enabled: settings.isThresholdEnabled(device: device, threshold: threshold)

@@ -1,6 +1,5 @@
 import Foundation
 import AppKit
-import IOBluetooth
 
 class DeviceBatteryMonitor: ObservableObject {
     @Published var macBattery:    MacBattery?  = nil
@@ -229,6 +228,10 @@ class DeviceBatteryMonitor: ObservableObject {
                     isCharging: battery.leftCharging || battery.rightCharging
                 )
             }
+            if let battery, let level = battery.case {
+                NotificationManager.shared.check(device: .airPodsCase, level: level,
+                                                 isCharging: battery.caseCharging)
+            }
         }
         reader.startMonitoring()
         airPodsReader = reader
@@ -334,16 +337,13 @@ class DeviceBatteryMonitor: ObservableObject {
         let bleNames   = Set(bleAccessories.map { $0.name })
         let ownedNames = Set([phoneName, padName].filter { !$0.isEmpty })
 
-        // Try to show user-assigned BT names for Logitech devices connected via direct Bluetooth.
-        // Match by looking for connected BT peripheral-class devices not already shown elsewhere.
-        let logiOnly = Self.applyBTNames(to: logiAccessories.filter { !appleNames.contains($0.name) },
-                                         excluding: appleNames.union(bleNames))
-        let logiDisplayNames = Set(logiOnly.map { $0.name })
+        // Keep the name from the HID++ reader rather than guessing which
+        // Bluetooth peripheral provided this reading.
+        let logiOnly = logiAccessories.filter { !appleNames.contains($0.name) }
 
         let bleOnly = bleAccessories.filter { item in
             if appleNames.contains(item.name)       { return false }
             if logiNames.contains(item.name)        { return false }
-            if logiDisplayNames.contains(item.name) { return false }
             if ownedNames.contains(item.name)       { return false }
             // Enumeration alone does not mean HID++ queries succeeded. Keep BLE
             // fallback until we actually have a recent HID++ battery reading.
@@ -354,7 +354,6 @@ class DeviceBatteryMonitor: ObservableObject {
         let btOnly = btHeadphones.filter {
             !appleNames.contains($0.name) &&
             !logiNames.contains($0.name) &&
-            !logiDisplayNames.contains($0.name) &&
             !bleNames.contains($0.name) &&
             !ownedNames.contains($0.name)
         }
@@ -362,28 +361,6 @@ class DeviceBatteryMonitor: ObservableObject {
             let canonical = bleLogiMapping[item.name] ?? LogitechReader.canonicalName(for: item.name) ?? item.name
             return logiChargingCache.applying(to: item, canonicalName: canonical)
         }.sorted { $0.name < $1.name }
-    }
-
-    /// Renames Logitech items using connected IOBluetooth peripheral-class devices.
-    /// Matches by index when counts agree (e.g. 1 Logi device + 1 BT mouse → same device).
-    private static func applyBTNames(to items: [AccessoryBattery],
-                                     excluding occupied: Set<String>) -> [AccessoryBattery] {
-        guard !items.isEmpty else { return items }
-        let paired = IOBluetoothDevice.pairedDevices() as? [IOBluetoothDevice] ?? []
-        // Connected BT peripheral devices (mice/keyboards: major device class 0x05)
-        // whose names aren't already shown in another reader's output.
-        let candidates = paired.filter { dev in
-            guard dev.isConnected(), let name = dev.name, !occupied.contains(name) else { return false }
-            return (dev.classOfDevice >> 8) & 0x1F == 0x05
-        }
-        guard candidates.count == items.count else { return items }
-        // Sort both sides by name for stable pairing.
-        let sortedItems      = items.sorted { $0.name < $1.name }
-        let sortedCandidates = candidates.sorted { ($0.name ?? "") < ($1.name ?? "") }
-        return zip(sortedItems, sortedCandidates).map { item, btDev in
-            guard let btName = btDev.name, btName != item.name else { return item }
-            return item.renamed(btName)
-        }
     }
 
     // MARK: - Icon

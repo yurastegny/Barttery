@@ -1,6 +1,8 @@
 import CoreBluetooth
+import CoreAudio
 import Foundation
 import IOBluetooth
+import OSLog
 
 struct AirPodsBattery {
     let left:  Int?   // 0-100, nil = not visible (in case / unavailable)
@@ -24,21 +26,21 @@ struct AirPodsBattery {
 //   chargingBits == 0xF  →  case not connected (pods in ears)  →  show pods, hide case
 //   chargingBits != 0xF  →  case connected (pods in case)      →  show case, hide pods
 //
-// Disappear rule: if no advertisement is received for 10 s (closed case stops broadcasting
-// aggressively once the host is no longer looking for new devices), hide the row.
+// Keep the last reading when the lid closes or the AirPods disconnect.
 //
 // Battery levels: plist written by audioaccessoryd (1 % precision) with BLE nibbles as fallback.
 class AirPodsReader: NSObject, CBCentralManagerDelegate {
     var onUpdate: ((AirPodsBattery?) -> Void)?
     var onConnect: ((String) -> Void)?
 
-    private static let hideTimeout: TimeInterval = 10
-
     private var central: CBCentralManager?
-    private var hideTimer: Timer?
     private var syncTimer: Timer?
     private var plistLevels: PlistLevels?
     private var lastBattery: AirPodsBattery?
+    private var lastPublishedAt = Date.distantPast
+    private static let caseLogger = Logger(subsystem: "me.yura.barttery", category: "AirPodsCase")
+    private var lastCaseDiagnostic: String?
+    private var lastCaseDiagnosticAt = Date.distantPast
 
     private struct PlistLevels {
         let left: Int?
@@ -51,30 +53,17 @@ class AirPodsReader: NSObject, CBCentralManagerDelegate {
         watchPlist()
         central = CBCentralManager(delegate: self, queue: .main)
         IOBluetoothDevice.register(forConnectNotifications: self, selector: #selector(bluetoothDeviceConnected(_:device:)))
-        if let device = btDevice(), device.isConnected() {
-            device.register(forDisconnectNotification: self, selector: #selector(bluetoothDeviceDisconnected(_:device:)))
-        }
         syncTimer = Timer.scheduledTimer(withTimeInterval: 180, repeats: true) { [weak self] _ in
             self?.refreshPlist()
-            if let battery = self?.lastBattery {
-                self?.onUpdate?(battery)
-            }
         }
     }
 
     @objc private func bluetoothDeviceConnected(_ notification: IOBluetoothUserNotification, device: IOBluetoothDevice) {
         guard let name = device.name, name.lowercased().contains("airpod") else { return }
-        device.register(forDisconnectNotification: self, selector: #selector(bluetoothDeviceDisconnected(_:device:)))
         DispatchQueue.main.async { [weak self] in
             self?.onConnect?(name)
             self?.refreshPlist()
         }
-    }
-
-    @objc private func bluetoothDeviceDisconnected(_ notification: IOBluetoothUserNotification, device: IOBluetoothDevice) {
-        hideTimer?.invalidate()
-        lastBattery = nil
-        onUpdate?(nil)
     }
 
     // MARK: - CBCentralManagerDelegate
@@ -98,19 +87,49 @@ class AirPodsReader: NSObject, CBCentralManagerDelegate {
               mfr[2] == 0x07
         else { return }
 
-        if Self.isLidClosed(mfr) {
-            // Lid is shut: pods not in use, hide the row and arm the timer
-            // so it hides even if lid is opened slowly while still in range
-            resetHideTimer()
-            onUpdate?(nil)
-            return
-        }
+        logCaseObservation(mfr)
+        guard !Self.isLidClosed(mfr) else { return }
         handleAdvertisement(mfr)
+    }
+
+    // Local opt-in diagnostics. These are packet flags, not proof of which
+    // paired unit sent the advertisement or where each earbud is.
+    private func logCaseObservation(_ data: Data) {
+        guard ProcessInfo.processInfo.environment["BARTTERY_AIRPODS_CASE_DIAGNOSTICS"] == "1",
+              data.count >= 29, data[3] == 0x19, data[6] == 0x20,
+              data[5] == 0x14 || data[5] == 0x24 else { return }
+        let status = data[7]
+        let lid = data[10]
+        let observation = "status=\(String(format: "%02X", status)) lid=\(String(format: "%02X", lid)) closed=\(lid & 0x08 != 0) bothInCaseFlag=\(status & 0x04 != 0) oneInCaseFlag=\(status & 0x10 != 0) broadcasterInCaseFlag=\(status & 0x40 != 0) output=\(Self.defaultOutputKind())"
+        let now = Date()
+        guard observation != lastCaseDiagnostic || now.timeIntervalSince(lastCaseDiagnosticAt) >= 10 else { return }
+        lastCaseDiagnostic = observation
+        lastCaseDiagnosticAt = now
+        Self.caseLogger.notice("\(observation, privacy: .public)")
+    }
+
+    private static func defaultOutputKind() -> String {
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain
+        )
+        var device = AudioDeviceID(kAudioObjectUnknown)
+        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &device) == noErr,
+              device != kAudioObjectUnknown else { return "unknown" }
+        address.mSelector = kAudioDevicePropertyTransportType
+        var transport: UInt32 = 0
+        size = UInt32(MemoryLayout<UInt32>.size)
+        guard AudioObjectGetPropertyData(device, &address, 0, nil, &size, &transport) == noErr else { return "unknown" }
+        switch transport {
+        case kAudioDeviceTransportTypeBuiltIn: return "built-in"
+        case kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE: return "Bluetooth"
+        default: return "other"
+        }
     }
 
     private func handleAdvertisement(_ mfr: Data) {
         guard isConnected else { return }
-        resetHideTimer()
 
         let status       = mfr[7]
         let flip         = (status & 0x20) != 0
@@ -146,14 +165,17 @@ class AirPodsReader: NSObject, CBCentralManagerDelegate {
         let anyPodCharging = validCharging && (chargingBits & 0x03) != 0
         let leftCharging  = anyPodCharging
         let rightCharging = anyPodCharging
-        let caseCharging  = false
+        let caseCharging  = validCharging && (chargingBits & 0x04) != 0
 
         let battery = AirPodsBattery(
             left: leftBat, right: rightBat, case: caseBat,
             leftCharging: leftCharging, rightCharging: rightCharging, caseCharging: caseCharging
         )
-        guard !battery.isEqual(to: lastBattery) else { return }
+        let now = Date()
+        // Refresh an unchanged reading only when a real advertisement arrives.
+        guard !battery.isEqual(to: lastBattery) || now.timeIntervalSince(lastPublishedAt) >= 180 else { return }
         lastBattery = battery
+        lastPublishedAt = now
         onUpdate?(battery)
     }
 
@@ -168,19 +190,6 @@ class AirPodsReader: NSObject, CBCentralManagerDelegate {
     static func isLidClosed(_ mfr: Data) -> Bool {
         guard mfr.count >= 11, mfr[2] == 0x07, mfr[3] == 0x19 else { return false }
         return (mfr[10] & 0x08) != 0
-    }
-
-    // MARK: - Hide timer
-
-    private func resetHideTimer() {
-        hideTimer?.invalidate()
-        hideTimer = Timer.scheduledTimer(withTimeInterval: Self.hideTimeout, repeats: false) { [weak self] _ in
-            guard let self else { return }
-            // AirPods reduce BLE advertisement rate during active audio — keep showing
-            // last known levels as long as IOBluetooth still reports them connected.
-            // The disconnect notification handles actual removal.
-            if !self.isConnected { self.onUpdate?(nil) }
-        }
     }
 
     // MARK: - Plist (high-precision battery from audioaccessoryd)

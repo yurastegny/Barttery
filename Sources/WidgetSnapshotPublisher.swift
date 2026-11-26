@@ -35,15 +35,13 @@ final class WidgetSnapshotPublisher {
             let ids = snapshot.devices.map(\.id)
             let listChanged = ids != lastDeviceIDs
             lastDeviceIDs = ids
-            Self.logger.debug("Snapshot devices: \(ids.joined(separator: ", "), privacy: .public)")
-
             if !hasPublishedSnapshot {
                 hasPublishedSnapshot = true
                 lastReload = Date()
-                Self.logger.notice("Initial device list: \(ids.joined(separator: ", "), privacy: .public)")
+                Self.logger.notice("Initial widget snapshot written: count=\(ids.count, privacy: .public) writtenAt=\(snapshot.writtenAt.timeIntervalSince1970, privacy: .public)")
                 Self.reloadAllWidgets()
             } else if listChanged {
-                Self.logger.notice("Device list changed: \(ids.joined(separator: ", "), privacy: .public)")
+                Self.logger.notice("Updated widget list written: count=\(ids.count, privacy: .public) writtenAt=\(snapshot.writtenAt.timeIntervalSince1970, privacy: .public)")
                 // The widget's device list must not wait for the value refresh: on
                 // launch the first snapshot is Mac-only, and the other readers report
                 // a second or two later. Reloading only on the value schedule left the
@@ -56,7 +54,8 @@ final class WidgetSnapshotPublisher {
                 requestReload(delay: 15 * 60, allKinds: false)
             }
         } catch {
-            Self.logger.error("Cannot save widget snapshot: \(error.localizedDescription, privacy: .public)")
+            let failure = error as NSError
+            Self.logger.error("Cannot save widget snapshot: \(failure.domain, privacy: .public) code=\(failure.code, privacy: .public)")
         }
     }
 
