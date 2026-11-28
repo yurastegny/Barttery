@@ -16,6 +16,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 @main
+enum BartteryEntryPoint {
+    static func main() {
+        if CommandLine.arguments == [CommandLine.arguments[0], "--read-classic-bluetooth-battery"] {
+            BTHeadphonesReader.writeBatterySnapshot()
+        } else {
+            BartteryApp.main()
+        }
+    }
+}
+
 struct BartteryApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var monitor = DeviceBatteryMonitor()

@@ -138,7 +138,7 @@ extension DeviceBatteryMonitor {
 
 extension WidgetBatteryDevice {
     init(accessory: AccessoryBattery) {
-        self.init(id: "accessory.\(accessory.name)", name: accessory.name, symbol: accessory.icon,
+        self.init(id: "accessory.\(accessory.displayID)", name: accessory.name, symbol: accessory.icon,
                   level: min(100, max(0, accessory.level)), isCharging: accessory.charging,
                   updatedAt: accessory.updatedAt ?? .distantPast, chargingKnown: accessory.chargingKnown)
     }

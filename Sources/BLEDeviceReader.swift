@@ -10,7 +10,7 @@ import Foundation
 class BLEDeviceReader: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     var onUpdate: (([AccessoryBattery]) -> Void)?
     /// Called when a peripheral is confirmed as Logitech via PnP ID.
-    /// Passes (current BLE display name, product ID). DeviceBatteryMonitor uses this
+    /// Passes (BLE display identity, product ID). DeviceBatteryMonitor uses this
     /// to suppress the BLE entry only when LogitechReader has actual battery data.
     var onLogiConfirmed: ((String, Int) -> Void)?
 
@@ -119,8 +119,7 @@ class BLEDeviceReader: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
                 if vendorID == 0x046D {
                     // Notify DeviceBatteryMonitor; it decides whether to suppress this BLE entry
                     // (when LogitechReader has HID++ data) or keep it (as fallback when HID++ fails).
-                    let name = p.name ?? "Unknown Device"
-                    DispatchQueue.main.async { [weak self] in self?.onLogiConfirmed?(name, productID) }
+                    onLogiConfirmed?("ble:\(p.identifier.uuidString)", productID)
                 }
             }
             return
@@ -151,7 +150,8 @@ class BLEDeviceReader: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
     func batteryReading(for id: UUID, name: String) -> AccessoryBattery? {
         guard let level = levels[id] else { return nil }
         return AccessoryBattery(name: name, level: level, charging: chargingStates[id] ?? false,
-                                updatedAt: measurementDates[id], chargingKnown: false)
+                                updatedAt: measurementDates[id], chargingKnown: false,
+                                deviceID: "ble:\(id.uuidString)")
     }
 
     private func remove(_ id: UUID) {

@@ -2,7 +2,7 @@ import UserNotifications
 import AppKit
 
 enum BatteryDevice: String, CaseIterable {
-    case mac, phone, pad, watch, airPods, airPodsCase, keyboard, mouse, trackpad, headphones
+    case mac, phone, pad, watch, airPods, airPodsCase, keyboard, mouse, trackpad, headphones, other
 
     var label: String {
         switch self {
@@ -16,6 +16,7 @@ enum BatteryDevice: String, CaseIterable {
         case .mouse:      return "Mouse"
         case .trackpad:   return "Trackpad"
         case .headphones: return "Headphones"
+        case .other:      return "Accessory"
         }
     }
 }

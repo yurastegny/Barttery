@@ -94,7 +94,7 @@ struct MenuContentView: View {
                     AirPodsRow(name: monitor.airPodsName, battery: pods,
                                updatedAt: monitor.syncTimes[BatteryDevice.airPods.rawValue])
                 }
-                ForEach(monitor.accessories, id: \.name) { acc in
+                ForEach(monitor.accessories, id: \.displayID) { acc in
                     AccessoryRow(accessory: acc)
                 }
                 if let pct = monitor.phoneBattery {

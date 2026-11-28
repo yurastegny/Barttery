@@ -14,6 +14,7 @@ Starting with version 1.2.0, Barttery is signed with Developer ID and notarized 
 - iPhone & iPad — battery level via USB or Wi-Fi
 - Apple Watch — battery level via paired iPhone
 - AirPods — headphones and case battery levels with charging indicators
+- Bluetooth HID accessories — keyboards, mice, controllers, remotes, and other peripherals when Barttery can read their battery percentage from macOS
 - Magic Keyboard, Mouse & Trackpad — battery levels via Bluetooth
 - Logitech mice — MX Master 2S/3/3S/4, MX Anywhere 2S/3/3S, MX Ergo, M720 Triathlon, MX Vertical — battery level and charging indicator via HID++ 2.0
 - Logitech keyboards — MX Keys, MX Keys Mini, MX Keys S, K380, K780, K850 — battery level via HID++ 2.0
@@ -147,8 +148,8 @@ square with four devices (2×2), the original medium rectangle with four devices
 and a table with device icons, names, percentages, and charging/paused status.
 The table shows up to four devices in medium size or eight in large size and
 replaces the old eight-ring widget. Remove any old eight-ring widget and add
-**Batteries · Table** from the gallery. The ring layouts show device names except
-for the compact 2×2 layout. They use real readings from the running menu bar app;
+**Batteries · Table** from the gallery. Only the single-device ring layout shows
+the device name. All layouts use real readings from the running menu bar app;
 the extension does not access Bluetooth or USB itself. After 30 minutes without a
 measurement, a device is marked as out of date. WidgetKit controls refresh timing,
 so updates are not instantaneous.

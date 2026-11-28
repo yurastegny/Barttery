@@ -47,7 +47,7 @@ class DeviceBatteryMonitor: ObservableObject {
     private var btHeadphones:     [AccessoryBattery] = []
     private var logiCache = LogitechBatteryCache()
     private var logiChargingCache = LogitechChargingCache()
-    // BLE display name → canonical Logitech name, populated via PnP ID reads.
+    // BLE display identity → canonical Logitech name, populated via PnP ID reads.
     // Used to suppress a BLE entry only when LogitechReader has actual battery data.
     private var bleLogiMapping:   [String: String]   = [:]
 
@@ -243,7 +243,11 @@ class DeviceBatteryMonitor: ObservableObject {
             guard let self else { return }
             appleAccessories = items
             mergeAccessories()
-            let cache = items.map { ["name": $0.name, "level": $0.level] as [String: Any] }
+            let cache = items.map { item in
+                var entry: [String: Any] = ["name": item.name, "level": item.level]
+                entry["deviceID"] = item.deviceID
+                return entry
+            }
             UserDefaults.standard.set(cache, forKey: "accessories.last")
             UserDefaults.standard.set(Date(), forKey: "accessories.lastSyncTime")
             for item in items {
@@ -264,7 +268,7 @@ class DeviceBatteryMonitor: ObservableObject {
             mergeAccessories()
             let logiCanonical = Set(logiAccessories.map { $0.name })
             for item in items {
-                let canonical = bleLogiMapping[item.name] ?? LogitechReader.canonicalName(for: item.name) ?? item.name
+                let canonical = bleLogiMapping[item.displayID] ?? LogitechReader.canonicalName(for: item.name) ?? item.name
                 logiReader?.hintLevel(item.level, forDevice: canonical)
                 guard !logiCanonical.contains(canonical) else { continue }
                 syncTimes[item.batteryDevice.rawValue] = Date()
@@ -273,10 +277,10 @@ class DeviceBatteryMonitor: ObservableObject {
                                                  isCharging: resolved.chargingKnown && resolved.charging)
             }
         }
-        reader.onLogiConfirmed = { [weak self] bleName, pid in
+        reader.onLogiConfirmed = { [weak self] bleID, pid in
             guard let self else { return }
             if let canonical = LogitechReader.supportedPIDs[pid] {
-                bleLogiMapping[bleName] = canonical
+                bleLogiMapping[bleID] = canonical
                 mergeAccessories()
             }
         }
@@ -332,35 +336,40 @@ class DeviceBatteryMonitor: ObservableObject {
 
     private func mergeAccessories() {
         logiAccessories = logiCache.current()
-        let appleNames = Set(appleAccessories.map { $0.name })
-        let logiNames  = Set(logiAccessories.map { $0.name })
-        let bleNames   = Set(bleAccessories.map { $0.name })
         let ownedNames = Set([phoneName, padName].filter { !$0.isEmpty })
-
-        // Keep the name from the HID++ reader rather than guessing which
-        // Bluetooth peripheral provided this reading.
-        let logiOnly = logiAccessories.filter { !appleNames.contains($0.name) }
-
-        let bleOnly = bleAccessories.filter { item in
-            if appleNames.contains(item.name)       { return false }
-            if logiNames.contains(item.name)        { return false }
-            if ownedNames.contains(item.name)       { return false }
-            // Enumeration alone does not mean HID++ queries succeeded. Keep BLE
-            // fallback until we actually have a recent HID++ battery reading.
-            if let canonical = bleLogiMapping[item.name],
-               logiNames.contains(canonical) { return false }
-            return true
+        func model(_ item: AccessoryBattery) -> String? {
+            item.logitechModel ?? bleLogiMapping[item.displayID] ?? LogitechReader.canonicalName(for: item.name)
         }
-        let btOnly = btHeadphones.filter {
-            !appleNames.contains($0.name) &&
-            !logiNames.contains($0.name) &&
-            !bleNames.contains($0.name) &&
-            !ownedNames.contains($0.name)
+        let sources = [appleAccessories, bleAccessories, btHeadphones].map {
+            $0.filter { !ownedNames.contains($0.name) }
         }
-        accessories = (appleAccessories + logiOnly + bleOnly + btOnly).map { item in
-            let canonical = bleLogiMapping[item.name] ?? LogitechReader.canonicalName(for: item.name) ?? item.name
+        accessories = Self.mergeAccessoryReadings(preferred: logiAccessories, fallbacks: sources, model: model).map { item in
+            let canonical = model(item) ?? item.name
             return logiChargingCache.applying(to: item, canonicalName: canonical)
         }.sorted { $0.name < $1.name }
+    }
+
+    static func mergeAccessoryReadings(preferred: [AccessoryBattery], fallbacks: [[AccessoryBattery]],
+                                       model: (AccessoryBattery) -> String?) -> [AccessoryBattery] {
+        let preferredModels = Set(preferred.map(\.name))
+        // HID++ currently identifies devices by model. Only use that fallback
+        // match if no source reports multiple devices of the model or distinct addresses.
+        var ambiguous = Set<String>()
+        var addressesByModel: [String: Set<String>] = [:]
+        for source in fallbacks {
+            let grouped = Dictionary(grouping: source.compactMap { item in model(item).map { ($0, item) } },
+                                     by: { $0.0 })
+            for (key, entries) in grouped {
+                if entries.count > 1 { ambiguous.insert(key) }
+                addressesByModel[key, default: []].formUnion(entries.compactMap { $0.1.bluetoothAddress })
+            }
+        }
+        var seen = Set(preferred.map(\.displayID))
+        return preferred + fallbacks.flatMap { $0 }.filter { item in
+            if let key = model(item), preferredModels.contains(key), !ambiguous.contains(key),
+               addressesByModel[key, default: []].count <= 1 { return false }
+            return seen.insert(item.displayID).inserted
+        }
     }
 
     // MARK: - Icon
@@ -392,6 +401,7 @@ private func cachedAccessories() -> [AccessoryBattery] {
         guard let name = $0["name"] as? String,
               let level = $0["level"] as? Int
         else { return nil }
-        return AccessoryBattery(name: name, level: level, charging: false, updatedAt: t, chargingKnown: false)
+        return AccessoryBattery(name: name, level: level, charging: false, updatedAt: t, chargingKnown: false,
+                                deviceID: $0["deviceID"] as? String)
     }
 }

@@ -83,7 +83,7 @@ struct BatteryWidgetView: View {
                     let rows = layout.capacity / layout.columns
                     let rowHeight = (geometry.size.height - CGFloat(rows - 1) * 6) / CGFloat(rows)
                     let columnWidth = (geometry.size.width - CGFloat(layout.columns - 1) * 8) / CGFloat(layout.columns)
-                    let labelHeight: CGFloat = layout.isCompact ? 14 : (layout == .single ? 42 : 38)
+                    let labelHeight: CGFloat = layout.isCompact ? 14 : (layout == .single ? 42 : 24)
                     let ringSize = max(16, min(layout == .single ? 72 : (layout.isCompact ? 36 : 50),
                                                min(rowHeight - labelHeight, columnWidth - 8)))
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: layout.columns), spacing: 6) {
@@ -199,7 +199,7 @@ private struct BatteryRing: View {
                             .foregroundStyle(tint)
                     }
                 }
-                if !compact {
+                if single {
                     Text(device.name)
                         .font(.system(size: 10))
                         .foregroundStyle(.secondary)

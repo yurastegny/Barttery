@@ -10,10 +10,18 @@ struct AccessoryBattery {
     /// Time of this device's last successful battery read, not its last redraw.
     var updatedAt: Date? = nil
     var chargingKnown: Bool = true
+    var deviceID: String? = nil
+    var bluetoothAddress: String? = nil
+    var logitechModel: String? = nil
+    var isBluetoothHeadset: Bool = false
+
+    var displayID: String { deviceID ?? "name:\(name)" }
 
     func renamed(_ displayName: String) -> AccessoryBattery {
         AccessoryBattery(name: displayName, level: level, charging: charging,
-                         isApple: isApple, updatedAt: updatedAt, chargingKnown: chargingKnown)
+                         isApple: isApple, updatedAt: updatedAt, chargingKnown: chargingKnown,
+                         deviceID: deviceID, bluetoothAddress: bluetoothAddress, logitechModel: logitechModel,
+                         isBluetoothHeadset: isBluetoothHeadset)
     }
 
     private var isKeyboard: Bool {
@@ -24,7 +32,23 @@ struct AccessoryBattery {
 
     private var isHeadphones: Bool {
         let lower = name.lowercased()
-        return lower.contains("bud") || lower.contains("headphone") || lower.contains("earphone")
+        return isBluetoothHeadset || lower.contains("bud") || lower.contains("headphone") || lower.contains("earphone")
+    }
+
+    private var isGameController: Bool {
+        let lower = name.lowercased()
+        return lower.contains("controller") || lower.contains("gamepad") || lower.contains("joystick")
+    }
+
+    private var isSpeaker: Bool {
+        let lower = name.lowercased()
+        return lower.contains("speaker") || lower.contains("soundbar") || lower.contains("sound bar")
+    }
+
+    private var isOtherPeripheral: Bool {
+        let lower = name.lowercased()
+        return isGameController || isSpeaker
+            || lower.contains("remote") || lower.contains("stylus")
     }
 
     var icon: String {
@@ -32,6 +56,8 @@ struct AccessoryBattery {
         if isHeadphones               { return "headphones" }
         if isKeyboard                 { return "keyboard" }
         if lower.contains("trackpad") { return "rectangle.and.hand.point.up.left" }
+        if isGameController           { return "gamecontroller" }
+        if isSpeaker                  { return "hifispeaker" }
         return isApple ? "magicmouse" : "computermouse"
     }
 
@@ -40,11 +66,20 @@ struct AccessoryBattery {
         if isHeadphones               { return .headphones }
         if isKeyboard                 { return .keyboard }
         if lower.contains("trackpad") { return .trackpad }
+        if isOtherPeripheral          { return .other }
         return .mouse
     }
 }
 
 class AccessoryReader: NSObject {
+    static func normalizedAddress(_ address: String?) -> String? {
+        guard let address else { return nil }
+        let normalized = address.lowercased().filter { $0 != ":" && $0 != "-" }
+        guard normalized.utf8.count == 12, normalized.allSatisfy({ $0.isHexDigit }),
+              normalized != "000000000000" else { return nil }
+        return normalized
+    }
+
     var onUpdate: (([AccessoryBattery]) -> Void)?
     private var timer: Timer?
     private var disconnectNotifications: [IOBluetoothUserNotification] = []
@@ -82,8 +117,6 @@ class AccessoryReader: NSObject {
         guard let paired = IOBluetoothDevice.pairedDevices() as? [IOBluetoothDevice] else { return }
         for device in paired {
             guard device.isConnected() else { continue }
-            let name = (device.name ?? "").lowercased()
-            guard name.contains("keyboard") || name.contains("mouse") || name.contains("trackpad") else { continue }
             if let note = device.register(forDisconnectNotification: self, selector: #selector(deviceDisconnected(_:device:))) {
                 disconnectNotifications.append(note)
             }
@@ -92,7 +125,7 @@ class AccessoryReader: NSObject {
 
     @objc private func deviceConnected(_ notification: IOBluetoothUserNotification, device: IOBluetoothDevice) {
         // IOKit HID service appears asynchronously after BT connects — retry until found.
-        let addr = device.addressString?.lowercased() ?? ""
+        guard let addr = Self.normalizedAddress(device.addressString) else { read(); return }
         retryUntilFound(addr: addr, attempts: 10, interval: 0.5)
     }
 
@@ -108,9 +141,9 @@ class AccessoryReader: NSObject {
     private func readReturningFound(addr: String) -> Bool {
         var btNames: [String: String] = [:]
         if let devices = IOBluetoothDevice.pairedDevices() as? [IOBluetoothDevice] {
-            for d in devices {
-                if let a = d.addressString, let name = d.name {
-                    btNames[a.lowercased()] = name
+            for d in devices where d.isConnected() {
+                if let a = Self.normalizedAddress(d.addressString) {
+                    btNames[a] = d.name ?? ""
                 }
             }
         }
@@ -134,27 +167,30 @@ class AccessoryReader: NSObject {
             var cfProps: Unmanaged<CFMutableDictionary>?
             guard IORegistryEntryCreateCFProperties(service, &cfProps, kCFAllocatorDefault, 0) == KERN_SUCCESS,
                   let props = cfProps?.takeRetainedValue() as? [String: Any],
-                  let battery = props["BatteryPercent"] as? Int, battery > 0,
+                  let battery = props["BatteryPercent"] as? Int, (0...100).contains(battery),
                   let product = props["Product"] as? String, !product.isEmpty
             else { continue }
 
-            // Skip Logitech devices — handled by LogitechReader with better data.
             let vendorID = props["VendorID"] as? Int ?? 0
-            guard vendorID != 0x046D else { continue }
+            // Internal components can publish a battery-like property; they are not accessories.
+            guard !(props["Built-In"] as? Bool ?? false) else { continue }
 
-            let lower = product.lowercased()
-            guard lower.contains("keyboard") || lower.contains("mouse") || lower.contains("trackpad")
-            else { continue }
-
-            if seen[product] == nil {
-                let devAddr = (props["DeviceAddress"] as? String)?.lowercased() ?? ""
-                let displayName = btNames[devAddr] ?? product
-                let flags = props["BatteryStatusFlags"] as? Int ?? 0
-                let charging = (flags & 2) != 0
-                seen[product] = AccessoryBattery(name: displayName, level: battery, charging: charging,
-                                                 isApple: true, updatedAt: Date())
-                if !addr.isEmpty && devAddr == addr { found = true }
-            }
+            let devAddr = Self.normalizedAddress(props["DeviceAddress"] as? String)
+            let transport = (props["Transport"] as? String)?.lowercased()
+            let btName = devAddr.flatMap { btNames[$0] }
+            guard transport?.hasPrefix("bluetooth") == true || (transport == nil && btName != nil) else { continue }
+            var registryID: UInt64 = 0
+            guard devAddr != nil || IORegistryEntryGetRegistryEntryID(service, &registryID) == KERN_SUCCESS else { continue }
+            let key = devAddr.map { "bt:\($0)" } ?? "hid:\(registryID)"
+            let flags = props["BatteryStatusFlags"] as? Int
+            let displayName = btName.flatMap { $0.isEmpty ? nil : $0 } ?? product
+            let model = vendorID == 0x046D
+                ? (props["ProductID"] as? Int).flatMap { LogitechReader.supportedPIDs[$0] }
+                : nil
+            seen[key] = AccessoryBattery(name: displayName, level: battery, charging: ((flags ?? 0) & 2) != 0,
+                                         isApple: vendorID == 0x004C, updatedAt: Date(), chargingKnown: flags != nil,
+                                         deviceID: key, bluetoothAddress: devAddr, logitechModel: model)
+            if devAddr == addr { found = true }
         }
 
         let result = Array(seen.values).sorted { $0.name < $1.name }

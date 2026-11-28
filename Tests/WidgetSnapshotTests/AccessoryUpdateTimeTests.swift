@@ -72,6 +72,64 @@ final class AccessoryUpdateTimeTests: XCTestCase {
         }
     }
 
+    func testAccessoryMergeKeepsSameNameDevicesAndDeduplicatesSharedAddress() {
+        let first = AccessoryBattery(name: "Controller", level: 80, charging: false, deviceID: "bt:1")
+        let second = AccessoryBattery(name: "Controller", level: 60, charging: false, deviceID: "bt:2")
+        let duplicate = first.renamed("Different name")
+        let merged = DeviceBatteryMonitor.mergeAccessoryReadings(
+            preferred: [], fallbacks: [[first, second], [duplicate]], model: { _ in nil }
+        )
+        XCTAssertEqual(merged.map(\.level), [80, 60])
+        XCTAssertEqual(Set(merged.map { WidgetBatteryDevice(accessory: $0).id }).count, 2)
+    }
+
+    func testLogitechFallbackIsOnlySuppressedByAnUnambiguousPreferredReading() {
+        let model = "MX Master 2S"
+        let preferred = AccessoryBattery(name: model, level: 55, charging: false)
+        let fallback = AccessoryBattery(name: "Desk mouse", level: 60, charging: false, deviceID: "bt:1",
+                                        bluetoothAddress: "1", logitechModel: model)
+        let another = AccessoryBattery(name: "Other mouse", level: 90, charging: false, deviceID: "bt:2",
+                                       bluetoothAddress: "2", logitechModel: model)
+        for (primary, secondary, expected) in [
+            ([], [[fallback]], [60]),
+            ([preferred], [[fallback]], [55]),
+            ([preferred], [[fallback], [another]], [55, 60, 90])
+        ] {
+            XCTAssertEqual(DeviceBatteryMonitor.mergeAccessoryReadings(
+                preferred: primary, fallbacks: secondary, model: { $0.logitechModel }
+            ).map(\.level), expected)
+        }
+    }
+
+    func testBluetoothAddressNormalization() {
+        XCTAssertEqual(AccessoryReader.normalizedAddress("AA-BB-01-02-03-FF"), "aabb010203ff")
+        XCTAssertEqual(AccessoryReader.normalizedAddress("aa:bb:01:02:03:ff"), "aabb010203ff")
+        XCTAssertNil(AccessoryReader.normalizedAddress("00:00:00:00:00:00"))
+        XCTAssertNil(AccessoryReader.normalizedAddress("not an address"))
+    }
+
+    func testGenericThirdPartyAccessoryGetsItsOwnCategory() {
+        let controller = AccessoryBattery(name: "DualSense Wireless Controller", level: 60, charging: false)
+        XCTAssertEqual(controller.batteryDevice, .other)
+        XCTAssertEqual(controller.icon, "gamecontroller")
+        XCTAssertEqual(BatteryDevice.other.label, "Accessory")
+
+        let speaker = AccessoryBattery(name: "Desk Speaker", level: 40, charging: false)
+        XCTAssertEqual(speaker.batteryDevice, .other)
+        XCTAssertEqual(speaker.icon, "hifispeaker")
+
+        let remote = AccessoryBattery(name: "Siri Remote", level: 30, charging: false)
+        XCTAssertEqual(remote.batteryDevice, .other)
+    }
+
+    func testKnownAccessoryCategoriesRemainUnchanged() {
+        XCTAssertEqual(AccessoryBattery(name: "MX Keys", level: 80, charging: false).batteryDevice, .keyboard)
+        XCTAssertEqual(AccessoryBattery(name: "Magic Trackpad", level: 80, charging: false).batteryDevice, .trackpad)
+        XCTAssertEqual(AccessoryBattery(name: "WH-1000XM5 Headphones", level: 80, charging: false).batteryDevice,
+                       .headphones)
+        XCTAssertEqual(AccessoryBattery(name: "MX Master 2S", level: 80, charging: false).batteryDevice, .mouse)
+    }
+
     func testElapsedFormattingUsesReadableUnitsWithoutEnormousCounters() {
         for (age, expected): (TimeInterval, String) in [
             (0, "Just now"), (59, "Just now"), (60, "1 min ago"),
