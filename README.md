@@ -11,7 +11,7 @@ Starting with version 1.2.0, Barttery is signed with Developer ID and notarized 
 ## Features
 
 - MacBook — battery percentage with charging state icon, time to full / time remaining, cycle count
-- iPhone & iPad — battery level via USB or Wi-Fi
+- iPhone & iPad — battery level via USB or Wi-Fi, with separate readings for each connected iPhone
 - Apple Watch — battery level via paired iPhone
 - AirPods — headphones and case battery levels with charging indicators
 - Bluetooth HID accessories — keyboards, mice, controllers, remotes, and other peripherals when Barttery can read their battery percentage from macOS

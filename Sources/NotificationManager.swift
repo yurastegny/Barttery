@@ -30,21 +30,11 @@ class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         var wasCharging = false
     }
 
-    private var states: [BatteryDevice: DeviceState] = [:]
+    private var states: [String: DeviceState] = [:]
 
     private override init() {
         super.init()
         UNUserNotificationCenter.current().delegate = self
-        for device in BatteryDevice.allCases {
-            var state = DeviceState()
-            if let level = UserDefaults.standard.object(forKey: "nm.\(device.rawValue).level") as? Int {
-                state.lastLevel = level
-            }
-            if let arr = UserDefaults.standard.array(forKey: "nm.\(device.rawValue).notified") as? [Int] {
-                state.notifiedThresholds = Set(arr)
-            }
-            states[device] = state
-        }
     }
 
     func userNotificationCenter(
@@ -71,12 +61,17 @@ class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
     }
 
-    func check(device: BatteryDevice, level: Int, isCharging: Bool) {
+    func check(device: BatteryDevice, level: Int, isCharging: Bool, id: String? = nil, name: String? = nil) {
         let settings = AppSettings.shared
-        var state = states[device] ?? DeviceState()
+        let key = id ?? device.rawValue
+        let defaults = UserDefaults.standard
+        var state = states[key] ?? DeviceState(
+            lastLevel: defaults.object(forKey: "nm.\(key).level") as? Int,
+            notifiedThresholds: Set(defaults.array(forKey: "nm.\(key).notified") as? [Int] ?? [])
+        )
         defer {
-            states[device] = state
-            persist(device: device, state: state)
+            states[key] = state
+            persist(key: key, state: state)
         }
 
         // Charging started or level rose → reset discharge notifications
@@ -98,7 +93,7 @@ class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
             if crossed,
                !state.notifiedThresholds.contains(threshold),
                settings.isThresholdEnabled(device: device, threshold: threshold) {
-                send(device: device, level: threshold, isCharging: true)
+                send(key: key, name: name ?? device.label, level: threshold, isCharging: true)
                 state.notifiedThresholds.insert(threshold)
             }
             if level < threshold { state.notifiedThresholds.remove(threshold) }
@@ -110,30 +105,30 @@ class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         guard !isCharging, effectivePrev > 20, level <= 20 else { return }
         if !state.notifiedThresholds.contains(20),
            settings.isThresholdEnabled(device: device, threshold: 20) {
-            send(device: device, level: 20, isCharging: false)
+            send(key: key, name: name ?? device.label, level: 20, isCharging: false)
             state.notifiedThresholds.insert(20)
         }
     }
 
-    private func persist(device: BatteryDevice, state: DeviceState) {
+    private func persist(key: String, state: DeviceState) {
         let ud = UserDefaults.standard
         if let level = state.lastLevel {
-            ud.set(level, forKey: "nm.\(device.rawValue).level")
+            ud.set(level, forKey: "nm.\(key).level")
         } else {
-            ud.removeObject(forKey: "nm.\(device.rawValue).level")
+            ud.removeObject(forKey: "nm.\(key).level")
         }
-        ud.set(Array(state.notifiedThresholds), forKey: "nm.\(device.rawValue).notified")
+        ud.set(Array(state.notifiedThresholds), forKey: "nm.\(key).notified")
     }
 
-    private func send(device: BatteryDevice, level: Int, isCharging: Bool) {
+    private func send(key: String, name: String, level: Int, isCharging: Bool) {
         let content = UNMutableNotificationContent()
-        content.title = device.label
+        content.title = name
         content.body  = isCharging
             ? (level == 100 ? "Fully charged" : "Charged to \(level)%")
             : "Time to charge — \(level)% remaining"
         content.sound = .default
         let req = UNNotificationRequest(
-            identifier: "battery-\(device.rawValue)-\(level)",
+            identifier: "battery-\(key)-\(level)",
             content: content, trigger: nil
         )
         UNUserNotificationCenter.current().add(req)

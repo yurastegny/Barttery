@@ -97,9 +97,10 @@ struct MenuContentView: View {
                 ForEach(monitor.accessories, id: \.displayID) { acc in
                     AccessoryRow(accessory: acc)
                 }
-                if let pct = monitor.phoneBattery {
-                    DeviceRow(icon: "iphone", name: monitor.phoneName,
-                              battery: pct, state: monitor.phoneCharging ? .charging : .discharging, device: .phone)
+                ForEach(monitor.phones) { phone in
+                    DeviceRow(icon: "iphone", name: phone.name, battery: phone.level,
+                              state: phone.charging == true ? .charging : .discharging, device: .phone,
+                              chargingKnown: phone.charging != nil, updatedAt: phone.updatedAt)
                 }
                 if let pct = monitor.padBattery {
                     DeviceRow(icon: "ipad", name: monitor.padName,
@@ -310,6 +311,7 @@ struct DeviceRow: View {
     let state: ChargeState
     let device: BatteryDevice
     var chargingKnown: Bool = true
+    var updatedAt: Date? = nil
 
     @State private var expanded = false
 
@@ -343,7 +345,7 @@ struct DeviceRow: View {
             }
 
             if expanded {
-                NotificationThresholdRow(device: device)
+                NotificationThresholdRow(device: device, readingDate: updatedAt)
                     .padding(.leading, 38)
                     .padding(.top, -2)
                     .transition(.opacity)
@@ -551,6 +553,7 @@ struct AccessoryRow: View {
 struct NotificationThresholdRow: View {
     let device: BatteryDevice
     var accessory: AccessoryBattery? = nil
+    var readingDate: Date? = nil
     @ObservedObject private var settings = AppSettings.shared
     @EnvironmentObject private var monitor: DeviceBatteryMonitor
 
@@ -558,7 +561,7 @@ struct NotificationThresholdRow: View {
         // Never substitute another mouse/keyboard's timestamp for this device,
         // including when its user-assigned Bluetooth name changes its category.
         if let accessory { return accessory.updatedAt }
-        return monitor.syncTimes[device.rawValue]
+        return readingDate ?? monitor.syncTimes[device.rawValue]
     }
 
     var body: some View {

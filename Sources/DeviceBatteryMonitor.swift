@@ -5,9 +5,7 @@ class DeviceBatteryMonitor: ObservableObject {
     @Published var macBattery:    MacBattery?  = nil
     private(set) var macBatteryUpdatedAt: Date?
     @Published var macName:       String       = Host.current().localizedName ?? "Mac"
-    @Published var phoneBattery:  Int?         = cachedBattery("phone")
-    @Published var phoneCharging: Bool         = false
-    @Published var phoneName:     String       = UserDefaults.standard.string(forKey: "phone.lastName") ?? "iPhone"
+    @Published private(set) var phones: [PhoneBattery] = []
     @Published var padBattery:    Int?         = cachedBattery("pad")
     @Published var padCharging:   Bool         = false
     @Published var padName:       String       = UserDefaults.standard.string(forKey: "pad.lastName") ?? "iPad"
@@ -16,7 +14,7 @@ class DeviceBatteryMonitor: ObservableObject {
     @Published var syncTimes:     [String: Date] = {
         let ud = UserDefaults.standard
         var times: [String: Date] = [:]
-        for key in ["phone", "pad", "watch"] {
+        for key in ["pad", "watch"] {
             if let t = ud.object(forKey: "\(key).lastSyncTime") as? Date,
                Date().timeIntervalSince(t) < 1800 {
                 times[key] = t
@@ -28,7 +26,7 @@ class DeviceBatteryMonitor: ObservableObject {
     @Published var airPodsBattery:   AirPodsBattery? = nil
     @Published var airPodsConnected: Bool = false
     @Published var airPodsName:      String = "AirPods"
-    @Published var accessories:      [AccessoryBattery] = cachedAccessories()
+    @Published var accessories:      [AccessoryBattery] = []
 
     private var macReader:          MacBatteryReader?
     private var ideviceReader:      IDeviceReader?
@@ -52,6 +50,8 @@ class DeviceBatteryMonitor: ObservableObject {
     private var bleLogiMapping:   [String: String]   = [:]
 
     init() {
+        appleAccessories = cachedAccessories()
+        accessories = appleAccessories
         setupMac()
         setupIDevice()
         setupAirPods()
@@ -86,9 +86,9 @@ class DeviceBatteryMonitor: ObservableObject {
     func onPopupOpen() {
         let openTime = Date()
         // Restart wedged bartbeat when either phone or Watch data looks stale.
-        let phoneAge = syncTimes[BatteryDevice.phone.rawValue].map { openTime.timeIntervalSince($0) }
+        let phoneAge = phones.map(\.updatedAt).max().map { openTime.timeIntervalSince($0) }
         let watchAge = syncTimes[BatteryDevice.watch.rawValue].map { openTime.timeIntervalSince($0) }
-        let needsKick = (phoneAge.map { $0 > 120 } ?? (phoneBattery != nil)) ||
+        let needsKick = (phoneAge.map { $0 > 120 } ?? false) ||
             (watchAge.map { $0 > 120 } ?? (watchBattery != nil))
         if needsKick {
             ideviceReader?.forceReconnect()
@@ -96,7 +96,7 @@ class DeviceBatteryMonitor: ObservableObject {
         refresh()
         retryTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
             guard let self else { return }
-            if syncTimes.values.contains(where: { $0 > openTime }) {
+            if syncTimes.values.contains(where: { $0 > openTime }) || phones.contains(where: { $0.updatedAt > openTime }) {
                 retryTimer?.invalidate()
                 retryTimer = nil
             } else {
@@ -110,14 +110,10 @@ class DeviceBatteryMonitor: ObservableObject {
         retryTimer = nil
     }
 
-    /// Hide phone/pad/watch rows whose last sync is older than 30 minutes.
+    /// Hide iPad and Watch rows whose last sync is older than 30 minutes.
     private func pruneStaleSyncTimes() {
         let timeout: TimeInterval = 1800
         let now = Date()
-        if let t = syncTimes[BatteryDevice.phone.rawValue], now.timeIntervalSince(t) > timeout {
-            phoneBattery = nil
-            syncTimes.removeValue(forKey: BatteryDevice.phone.rawValue)
-        }
         if let t = syncTimes[BatteryDevice.pad.rawValue], now.timeIntervalSince(t) > timeout {
             padBattery = nil
             syncTimes.removeValue(forKey: BatteryDevice.pad.rawValue)
@@ -148,25 +144,22 @@ class DeviceBatteryMonitor: ObservableObject {
         macReader = reader
     }
 
+    func widgetID(for phone: PhoneBattery) -> String {
+        ideviceReader?.widgetID(for: phone) ?? "phone"
+    }
+
     private func setupIDevice() {
 
         let reader = IDeviceReader()
 
-        reader.onPhoneUpdate = { [weak self] level, charging, name in
-            DispatchQueue.main.async {
-                self?.phoneBattery  = level
-                self?.phoneCharging = charging ?? false
-                if let name { self?.phoneName = name }
-                if let level {
-                    self?.syncTimes[BatteryDevice.phone.rawValue] = Date()
-                    NotificationManager.shared.check(
-                        device: .phone,
-                        level: level,
-                        isCharging: charging ?? false
-                    )
-                } else {
-                    self?.syncTimes.removeValue(forKey: BatteryDevice.phone.rawValue)
-                }
+        reader.onPhoneUpdate = { [weak self] readings, updated in
+            guard let self else { return }
+            let oldNames = Set(phones.map(\.name))
+            phones = readings
+            if oldNames != Set(readings.map(\.name)) { mergeAccessories() }
+            if let updated, let charging = updated.charging {
+                NotificationManager.shared.check(device: .phone, level: updated.level, isCharging: charging,
+                                                 id: widgetID(for: updated), name: updated.name)
             }
         }
 
@@ -204,8 +197,8 @@ class DeviceBatteryMonitor: ObservableObject {
             }
         }
 
-        reader.start()
         ideviceReader = reader
+        reader.start()
     }
 
     private func setupAirPods() {
@@ -336,7 +329,7 @@ class DeviceBatteryMonitor: ObservableObject {
 
     private func mergeAccessories() {
         logiAccessories = logiCache.current()
-        let ownedNames = Set([phoneName, padName].filter { !$0.isEmpty })
+        let ownedNames = Set(phones.map(\.name) + [padName])
         func model(_ item: AccessoryBattery) -> String? {
             item.logitechModel ?? bleLogiMapping[item.displayID] ?? LogitechReader.canonicalName(for: item.name)
         }

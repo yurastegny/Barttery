@@ -112,8 +112,10 @@ extension DeviceBatteryMonitor {
                    paused: mac.state == .paused,
                    updatedAt: macBatteryUpdatedAt ?? .distantPast)
         }
-        append("phone", phoneName, "iphone", phoneBattery, phoneCharging,
-               updatedAt: syncTimes[BatteryDevice.phone.rawValue] ?? .distantPast)
+        for phone in phones {
+            append(widgetID(for: phone), phone.name, "iphone", phone.level, phone.charging == true,
+                   updatedAt: phone.updatedAt, chargingKnown: phone.charging != nil)
+        }
         append("pad", padName, "ipad", padBattery, padCharging,
                updatedAt: syncTimes[BatteryDevice.pad.rawValue] ?? .distantPast)
         if let pods = airPodsBattery {
