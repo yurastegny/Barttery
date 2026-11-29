@@ -1,6 +1,6 @@
 cask "barttery" do
   version "1.3.0"
-  sha256 "1eaf6e18bba89b8ef9c2ad1c67e6645a1efa1fff3cba5c6564269eb5dca491ed"
+  sha256 "f84647db5234573a15a68f29ab338fb08113f78d112ff2c2da1c46b20d4da63c"
 
   url "https://github.com/yurastegny/barttery/releases/download/v#{version}/Barttery-#{version}.dmg"
   name "Barttery"

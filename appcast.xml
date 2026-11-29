@@ -8,12 +8,13 @@
         <item>
             <title>1.3.0</title>
             <pubDate>Sun, 29 Nov 2026 14:08:14 +0500</pubDate>
-            <sparkle:version>12</sparkle:version>
+            <sparkle:version>13</sparkle:version>
             <sparkle:shortVersionString>1.3.0</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
             <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
             <description sparkle:format="markdown"><![CDATA[# Barttery 1.3.0
 
+- Enabling a notification threshold no longer sends an immediate battery notification.
 - Fix notification buttons disappearing when toggled off. Choose None in Edit to hide a button.
 - Add Edit / Done mode with per-device visibility controls for the menu and desktop widgets.
 - Configure custom battery notification percentages with Above, Equal, Below, and None. Hidden devices do not send battery notifications.
@@ -24,7 +25,7 @@
 Includes the desktop widget and Sparkle in-app updates. Signed with Developer ID and notarized by Apple.
 
 Apple Silicon Mac required. Logitech HID++ readings require Input Monitoring permission for Barttery. Users of 1.2.0 and earlier must update manually or through Homebrew.]]></description>
-            <enclosure url="https://github.com/yurastegny/barttery/releases/download/v1.3.0/Barttery-1.3.0.dmg" length="8870503" type="application/octet-stream" sparkle:edSignature="UigAOOuNFhzm+oHWmEKO+TFRdxFeorNrqguBpgXY92aoS4hXXTE1o/VEq1RqVNs2SlsBFuQpX8PdNJ9bko1ECQ=="/>
+            <enclosure url="https://github.com/yurastegny/barttery/releases/download/v1.3.0/Barttery-1.3.0.dmg" length="8868890" type="application/octet-stream" sparkle:edSignature="5UXZN3XvdBTskCP+TA/6fnJC8Ul0fMPI6TfYB9rt3oFHkgYqnxrNq6aQpYVs1uoMPaGUR7h2kZqYyPHGoKTDBw=="/>
         </item>
     <item>
       <title>1.2.5</title>
