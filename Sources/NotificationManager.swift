@@ -89,18 +89,6 @@ class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
-    func notifyOnEnable(_ rule: BatteryNotificationRule, device: BatteryDevice, id: String, settings: AppSettings) {
-        guard settings.isVisible(id), rule.sendsNotifications else { return }
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { [weak self, weak settings] granted, _ in
-            guard granted else { return }
-            DispatchQueue.main.async {
-                guard let self, let settings, settings.isVisible(id), settings.rules(for: device, id: id).contains(rule),
-                      let reading = self.readings[id], self.matches(rule, reading: reading, previous: nil) else { return }
-                self.send(key: id, name: reading.name, rule: rule, level: reading.level)
-            }
-        }
-    }
-
     private func matches(_ rule: BatteryNotificationRule, reading: Reading, previous: Int?) -> Bool {
         if rule.direction == .below && reading.charging { return false }
         return rule.direction.crossed(rule.percent, from: previous, to: reading.level)

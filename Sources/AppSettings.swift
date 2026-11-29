@@ -146,7 +146,7 @@ class AppSettings: ObservableObject {
         }
         persistRules()
         if newlyEnabled {
-            NotificationManager.shared.notifyOnEnable(rule, device: device, id: id, settings: self)
+            NotificationManager.shared.requestPermission()
         }
     }
 
