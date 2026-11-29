@@ -82,7 +82,7 @@ class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         guard settings.isVisible(key) else { return }
         let rules = settings.rules(for: device, id: key)
         var sent = Set<BatteryNotificationRule>()
-        for rule in rules where rule.enabled && matches(rule, reading: reading, previous: previous) {
+        for rule in rules where rule.sendsNotifications && matches(rule, reading: reading, previous: previous) {
             if sent.insert(rule).inserted {
                 send(key: key, name: reading.name, rule: rule, level: level)
             }
@@ -90,7 +90,7 @@ class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     }
 
     func notifyOnEnable(_ rule: BatteryNotificationRule, device: BatteryDevice, id: String, settings: AppSettings) {
-        guard settings.isVisible(id) else { return }
+        guard settings.isVisible(id), rule.sendsNotifications else { return }
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { [weak self, weak settings] granted, _ in
             guard granted else { return }
             DispatchQueue.main.async {

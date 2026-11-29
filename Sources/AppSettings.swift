@@ -26,6 +26,9 @@ struct BatteryNotificationRule: Codable, Hashable {
     var direction: BatteryThresholdDirection
     var percent: Int
     var enabled: Bool
+    var muted: Bool? = nil
+
+    var sendsNotifications: Bool { enabled && muted != true }
 }
 
 class AppSettings: ObservableObject {
@@ -130,7 +133,7 @@ class AppSettings: ObservableObject {
         var rules = rules(for: device, id: id)
         guard (1...100).contains(rule.percent), rules.indices.contains(index), rules[index] != rule,
               !device.lowBatteryOnly || rule.direction == .below else { return }
-        let newlyEnabled = rule.enabled && !rules[index].enabled && !rules.contains(rule)
+        let newlyEnabled = rule.sendsNotifications && !rules[index].sendsNotifications && !rules.contains(rule)
         if device.lowBatteryOnly, var saved = notificationRules[id],
            let savedIndex = saved.firstIndex(where: { $0.direction == .below }) {
             saved[savedIndex] = rule

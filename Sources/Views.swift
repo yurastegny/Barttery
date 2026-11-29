@@ -555,9 +555,9 @@ struct NotificationThresholdRow: View {
                         let rule = rules[index]
                         if rule.enabled {
                             let symbol = rule.percent == 100 || rule.direction == .equal ? "" : rule.direction.symbol
-                            ThresholdToggleButton(label: "\(symbol)\(rule.percent)%", enabled: rule.enabled) {
+                            ThresholdToggleButton(label: "\(symbol)\(rule.percent)%", enabled: rule.sendsNotifications) {
                                 var updated = rule
-                                updated.enabled.toggle()
+                                updated.muted = rule.muted != true
                                 settings.setRule(updated, at: index, device: device, id: id)
                             }
                         }
@@ -599,6 +599,7 @@ private struct ThresholdEditor: View {
                 set: { (selection: Mode) in
                     var updated = rule
                     updated.enabled = selection != .none
+                    updated.muted = false
                     switch selection {
                     case .below: updated.direction = .below
                     case .above: updated.direction = .above
