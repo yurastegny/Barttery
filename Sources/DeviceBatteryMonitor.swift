@@ -51,6 +51,9 @@ class DeviceBatteryMonitor: ObservableObject {
 
     init() {
         appleAccessories = cachedAccessories()
+        for accessory in appleAccessories {
+            AppSettings.shared.migrateDeviceSettings(from: accessory.legacySettingsID, to: accessory.settingsID)
+        }
         accessories = appleAccessories
         setupMac()
         setupIDevice()
@@ -135,8 +138,7 @@ class DeviceBatteryMonitor: ObservableObject {
             if let battery = battery {
                 NotificationManager.shared.check(
                     device: .mac,
-                    level: battery.level,
-                    isCharging: battery.state == .charging
+                    level: battery.level, charging: battery.state == .charging
                 )
             }
         }
@@ -155,11 +157,14 @@ class DeviceBatteryMonitor: ObservableObject {
         reader.onPhoneUpdate = { [weak self] readings, updated in
             guard let self else { return }
             let oldNames = Set(phones.map(\.name))
+            for phone in readings {
+                AppSettings.shared.migrateDeviceSettings(from: widgetID(for: phone), to: phone.settingsID)
+            }
             phones = readings
             if oldNames != Set(readings.map(\.name)) { mergeAccessories() }
-            if let updated, let charging = updated.charging {
-                NotificationManager.shared.check(device: .phone, level: updated.level, isCharging: charging,
-                                                 id: widgetID(for: updated), name: updated.name)
+            if let updated {
+                NotificationManager.shared.check(device: .phone, level: updated.level, charging: updated.charging == true,
+                                                 id: updated.settingsID, name: updated.name)
             }
         }
 
@@ -172,8 +177,7 @@ class DeviceBatteryMonitor: ObservableObject {
                     self?.syncTimes[BatteryDevice.pad.rawValue] = Date()
                     NotificationManager.shared.check(
                         device: .pad,
-                        level: level,
-                        isCharging: charging ?? false
+                        level: level, charging: charging == true
                     )
                 } else {
                     self?.syncTimes.removeValue(forKey: BatteryDevice.pad.rawValue)
@@ -188,8 +192,7 @@ class DeviceBatteryMonitor: ObservableObject {
                     self?.syncTimes[BatteryDevice.watch.rawValue] = watch.updatedAt
                     NotificationManager.shared.check(
                         device: .watch,
-                        level: watch.level,
-                        isCharging: watch.isCharging
+                        level: watch.level, charging: watch.chargingKnown && watch.isCharging
                     )
                 } else {
                     self?.syncTimes.removeValue(forKey: BatteryDevice.watch.rawValue)
@@ -217,13 +220,11 @@ class DeviceBatteryMonitor: ObservableObject {
                let minLevel = [battery.left, battery.right].compactMap({ $0 }).min() {
                 NotificationManager.shared.check(
                     device: .airPods,
-                    level: minLevel,
-                    isCharging: battery.leftCharging || battery.rightCharging
+                    level: minLevel, charging: battery.leftCharging || battery.rightCharging
                 )
             }
             if let battery, let level = battery.case {
-                NotificationManager.shared.check(device: .airPodsCase, level: level,
-                                                 isCharging: battery.caseCharging)
+                NotificationManager.shared.check(device: .airPodsCase, level: level, charging: battery.caseCharging)
             }
         }
         reader.startMonitoring()
@@ -239,14 +240,17 @@ class DeviceBatteryMonitor: ObservableObject {
             let cache = items.map { item in
                 var entry: [String: Any] = ["name": item.name, "level": item.level]
                 entry["deviceID"] = item.deviceID
+                entry["bluetoothAddress"] = item.bluetoothAddress
                 return entry
             }
             UserDefaults.standard.set(cache, forKey: "accessories.last")
             UserDefaults.standard.set(Date(), forKey: "accessories.lastSyncTime")
             for item in items {
                 syncTimes[item.batteryDevice.rawValue] = Date()
+                AppSettings.shared.migrateDeviceSettings(from: item.legacySettingsID, to: item.settingsID)
                 NotificationManager.shared.check(device: item.batteryDevice, level: item.level,
-                                                 isCharging: item.chargingKnown && item.charging)
+                                                 charging: item.chargingKnown && item.charging,
+                                                 id: item.settingsID, name: item.name)
             }
         }
         reader.startMonitoring()
@@ -265,9 +269,10 @@ class DeviceBatteryMonitor: ObservableObject {
                 logiReader?.hintLevel(item.level, forDevice: canonical)
                 guard !logiCanonical.contains(canonical) else { continue }
                 syncTimes[item.batteryDevice.rawValue] = Date()
-                let resolved = logiChargingCache.applying(to: item, canonicalName: canonical)
-                NotificationManager.shared.check(device: resolved.batteryDevice, level: resolved.level,
-                                                 isCharging: resolved.chargingKnown && resolved.charging)
+                AppSettings.shared.migrateDeviceSettings(from: item.legacySettingsID, to: item.settingsID)
+                NotificationManager.shared.check(device: item.batteryDevice, level: item.level,
+                                                 charging: item.chargingKnown && item.charging,
+                                                 id: item.settingsID, name: item.name)
             }
         }
         reader.onLogiConfirmed = { [weak self] bleID, pid in
@@ -301,8 +306,10 @@ class DeviceBatteryMonitor: ObservableObject {
             mergeAccessories()
             for item in items {
                 syncTimes[item.batteryDevice.rawValue] = Date()
+                AppSettings.shared.migrateDeviceSettings(from: item.legacySettingsID, to: item.settingsID)
                 NotificationManager.shared.check(device: item.batteryDevice, level: item.level,
-                                                 isCharging: item.chargingKnown && item.charging)
+                                                 charging: item.chargingKnown && item.charging,
+                                                 id: item.settingsID, name: item.name)
             }
         }
         reader.startMonitoring()
@@ -317,10 +324,10 @@ class DeviceBatteryMonitor: ObservableObject {
             mergeAccessories()
             for item in items {
                 syncTimes[item.batteryDevice.rawValue] = Date()
-                let canonical = LogitechReader.canonicalName(for: item.name) ?? item.name
-                let resolved = logiChargingCache.applying(to: item, canonicalName: canonical)
-                NotificationManager.shared.check(device: resolved.batteryDevice, level: resolved.level,
-                                                 isCharging: resolved.chargingKnown && resolved.charging)
+                AppSettings.shared.migrateDeviceSettings(from: item.legacySettingsID, to: item.settingsID)
+                NotificationManager.shared.check(device: item.batteryDevice, level: item.level,
+                                                 charging: item.chargingKnown && item.charging,
+                                                 id: item.settingsID, name: item.name)
             }
         }
         reader.startMonitoring()
@@ -395,6 +402,6 @@ private func cachedAccessories() -> [AccessoryBattery] {
               let level = $0["level"] as? Int
         else { return nil }
         return AccessoryBattery(name: name, level: level, charging: false, updatedAt: t, chargingKnown: false,
-                                deviceID: $0["deviceID"] as? String)
+                                deviceID: $0["deviceID"] as? String, bluetoothAddress: $0["bluetoothAddress"] as? String)
     }
 }

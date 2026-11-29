@@ -4,7 +4,7 @@ import AppKit
 private let popupExpandAnimation: Animation = .easeInOut(duration: 0.2)
 private let popupCornerRadius: CGFloat = 14
 
-private struct VersionButtonStyle: ButtonStyle {
+private struct MenuHeaderButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .foregroundColor(configuration.isPressed ? .primary : .secondary)
@@ -32,6 +32,7 @@ struct MenuContentView: View {
     @ObservedObject private var settings = AppSettings.shared
     @ObservedObject private var updater = AppUpdater.shared
     @State private var contentHeight: CGFloat = 0
+    @State private var editing = false
 
     var body: some View {
         let fitted = contentHeight > 1 ? min(contentHeight, Self.maxPopupHeight) : nil
@@ -60,6 +61,7 @@ struct MenuContentView: View {
             }
         }
         .background(MenuBarWindowHeightAnimator(height: fitted ?? 0))
+        .onDisappear { editing = false }
     }
 
     private static var maxPopupHeight: CGFloat {
@@ -75,12 +77,12 @@ struct MenuContentView: View {
                     .foregroundColor(.secondary)
                 Spacer()
                 Button {
-                    NSWorkspace.shared.open(URL(string: "https://github.com/yurastegny/barttery")!)
+                    withAnimation(popupExpandAnimation) { editing.toggle() }
                 } label: {
-                    Text(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—")
+                    Text(editing ? "Done" : "Edit")
                         .font(.system(size: 14, weight: .regular))
                 }
-                .buttonStyle(VersionButtonStyle())
+                .buttonStyle(MenuHeaderButtonStyle())
             }
             .padding(.horizontal, 16)
             .padding(.top, 10)
@@ -88,28 +90,32 @@ struct MenuContentView: View {
             VStack(spacing: 18) {
                 if let mac = monitor.macBattery {
                     DeviceRow(icon: "macbook", name: monitor.macName,
-                              battery: mac.level, state: mac.state, device: .mac)
+                              battery: mac.level, state: mac.state, device: .mac, editing: editing)
                 }
                 if let pods = monitor.airPodsBattery {
                     AirPodsRow(name: monitor.airPodsName, battery: pods,
-                               updatedAt: monitor.syncTimes[BatteryDevice.airPods.rawValue])
+                               updatedAt: monitor.syncTimes[BatteryDevice.airPods.rawValue], editing: editing)
                 }
                 ForEach(monitor.accessories, id: \.displayID) { acc in
-                    AccessoryRow(accessory: acc)
+                    DeviceRow(icon: acc.icon, name: acc.name, battery: acc.level,
+                              state: acc.charging ? .charging : .discharging, device: acc.batteryDevice,
+                              editing: editing, deviceID: acc.settingsID, chargingKnown: acc.chargingKnown,
+                              updatedAt: acc.updatedAt, showsUpdateAge: true)
                 }
                 ForEach(monitor.phones) { phone in
                     DeviceRow(icon: "iphone", name: phone.name, battery: phone.level,
                               state: phone.charging == true ? .charging : .discharging, device: .phone,
+                              editing: editing, deviceID: phone.settingsID,
                               chargingKnown: phone.charging != nil, updatedAt: phone.updatedAt)
                 }
                 if let pct = monitor.padBattery {
                     DeviceRow(icon: "ipad", name: monitor.padName,
-                              battery: pct, state: monitor.padCharging ? .charging : .discharging, device: .pad)
+                              battery: pct, state: monitor.padCharging ? .charging : .discharging, device: .pad, editing: editing, updatedAt: monitor.syncTimes[BatteryDevice.pad.rawValue])
                 }
                 if let watch = monitor.watchBattery {
                     DeviceRow(icon: "applewatch", name: watch.name,
                               battery: watch.level, state: watch.isCharging ? .charging : .discharging,
-                              device: .watch, chargingKnown: watch.chargingKnown)
+                              device: .watch, editing: editing, chargingKnown: watch.chargingKnown, updatedAt: watch.updatedAt)
                 }
             }
             .padding(.leading, 20)
@@ -156,7 +162,14 @@ struct MenuContentView: View {
             Divider().padding(.horizontal, 16)
 
             HStack(alignment: .center) {
-                if let cycles = monitor.macBattery?.cycleCount, cycles > 0 {
+                if editing {
+                    let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+                    Button(version.map { "Barttery v\($0)" } ?? "Barttery") {
+                        NSWorkspace.shared.open(URL(string: "https://github.com/yurastegny/barttery")!)
+                    }
+                    .buttonStyle(MenuHeaderButtonStyle())
+                    .offset(y: -1)
+                } else if let cycles = monitor.macBattery?.cycleCount, cycles > 0 {
                     Text("MacBook: \(cycles) cycles")
                         .foregroundColor(.secondary)
                         .offset(y: -1)
@@ -310,45 +323,88 @@ struct DeviceRow: View {
     let battery: Int
     let state: ChargeState
     let device: BatteryDevice
+    let editing: Bool
+    var deviceID: String? = nil
     var chargingKnown: Bool = true
     var updatedAt: Date? = nil
+    var showsUpdateAge = false
+    var levelText: String? = nil
+    var showsStaleNotice = false
 
+    @ObservedObject private var settings = AppSettings.shared
     @State private var expanded = false
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
-                Image(systemName: icon)
-                    .font(.system(size: 17, weight: .regular))
-                    .foregroundColor(.primary)
-                    .frame(width: 26, alignment: .center)
-                    .offset(y: 1.5)
+    private var id: String { deviceID ?? device.rawValue }
 
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text(name).font(.system(size: 17, weight: .regular))
-                        Spacer()
-                        HStack(spacing: 6) {
-                            Image(systemName: chargeIcon ?? "bolt.fill")
-                                .font(.system(size: 12, weight: .medium))
-                                .opacity(chargeIcon != nil ? 1 : 0)
-                                .help("Battery status")
-                            Text("\(battery)%").font(.system(size: 17, weight: .regular))
+    var body: some View {
+        let visible = settings.isVisible(id)
+        if editing || visible {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .top, spacing: 12) {
+                    Image(systemName: icon)
+                        .font(.system(size: 17))
+                        .frame(width: 26, height: 22)
+                        .foregroundStyle(visible ? Color.primary : Color.secondary)
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text(name)
+                                .font(.system(size: 17))
+                                .foregroundStyle(visible ? Color.primary : Color.secondary)
+                            Spacer()
+                            if editing {
+                                Color.clear.frame(width: 34, height: 1)
+                            } else {
+                                HStack(spacing: 6) {
+                                    if let chargeIcon {
+                                        Image(systemName: chargeIcon)
+                                            .font(.system(size: 12, weight: .medium))
+                                            .help("Battery status")
+                                    }
+                                    Text(levelText ?? "\(battery)%").font(.system(size: 17))
+                                }
+                            }
+                        }
+                        .frame(height: 22)
+                        if visible {
+                            BatteryBar(level: battery).frame(height: 1)
+                        } else {
+                            Capsule().fill(Color.secondary.opacity(0.2)).frame(height: 1)
+                        }
+                        if showsStaleNotice, let updatedAt {
+                            TimelineView(.periodic(from: .now, by: 60)) { context in
+                                if context.date.timeIntervalSince(updatedAt) >= WidgetBatterySnapshot.staleInterval {
+                                    Text("Last known charge").font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
                         }
                     }
-                    BatteryBar(level: battery).frame(height: 1)
                 }
-            }
-            .contentShape(Rectangle())
-            .onTapGesture {
-                withAnimation(popupExpandAnimation) { expanded.toggle() }
-            }
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    withAnimation(popupExpandAnimation) { expanded.toggle() }
+                }
 
-            if expanded {
-                NotificationThresholdRow(device: device, readingDate: updatedAt)
-                    .padding(.leading, 38)
-                    .padding(.top, -2)
-                    .transition(.opacity)
+                .overlay(alignment: .topTrailing) {
+                    if editing {
+                        Toggle("Show \(name)", isOn: Binding(
+                            get: { settings.isVisible(id) },
+                            set: { settings.setVisible($0, id: id) }
+                        ))
+                        .toggleStyle(.switch)
+                        .labelsHidden()
+                        .controlSize(.mini)
+                        .frame(height: 22)
+                    }
+                }
+
+                if expanded {
+                    NotificationThresholdRow(device: device, id: id, editing: editing,
+                                             updatedAt: updatedAt, showsUpdateAge: showsUpdateAge)
+                        .padding(.leading, 38)
+                        .padding(.top, -2)
+                        .transition(.opacity)
+                }
             }
         }
     }
@@ -397,93 +453,20 @@ struct AirPodsRow: View {
     let battery: AirPodsBattery
     let updatedAt: Date?
 
-    @State private var expanded = false
-    @State private var caseExpanded = false
+    let editing: Bool
 
     var body: some View {
-        VStack(spacing: 18) {
-            if let barLevel = podsBarLevel {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(alignment: .firstTextBaseline, spacing: 12) {
-                        Image(systemName: isPro ? "airpodspro" : "airpods")
-                            .font(.system(size: 17, weight: .regular))
-                            .foregroundColor(.primary)
-                            .frame(width: 26, height: 20, alignment: .center)
-
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack {
-                                Text(name).font(.system(size: 17, weight: .regular))
-                                Spacer()
-                                HStack(spacing: 6) {
-                                    Image(systemName: "bolt.fill")
-                                        .font(.system(size: 12, weight: .medium))
-                                        .opacity(battery.leftCharging || battery.rightCharging ? 1 : 0)
-                                    Text(podsLevelText).font(.system(size: 17, weight: .regular))
-                                }
-                            }
-                             BatteryBar(level: barLevel).frame(height: 1)
-                             TimelineView(.periodic(from: .now, by: 60)) { context in
-                                 if let updatedAt,
-                                    context.date.timeIntervalSince(updatedAt) >= WidgetBatterySnapshot.staleInterval {
-                                     Text("Last known charge")
-                                         .font(.caption)
-                                         .foregroundStyle(.secondary)
-                                 }
-                             }
-                        }
-                    }
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        withAnimation(popupExpandAnimation) { expanded.toggle() }
-                    }
-
-                    if expanded {
-                        NotificationThresholdRow(device: .airPods)
-                            .padding(.leading, 38)
-                            .padding(.top, -2)
-                            .transition(.opacity)
-                    }
-                }
-            }
-
-            if let caseLevel = battery.case {
-                VStack(alignment: .leading, spacing: 8) {
-                    caseRow(level: caseLevel)
-                        .contentShape(Rectangle())
-                        .onTapGesture {
-                            withAnimation(popupExpandAnimation) { caseExpanded.toggle() }
-                        }
-                    if caseExpanded {
-                        NotificationThresholdRow(device: .airPodsCase)
-                            .padding(.leading, 38)
-                            .padding(.top, -2)
-                            .transition(.opacity)
-                    }
-                }
-            }
+        if let barLevel = podsBarLevel {
+            DeviceRow(icon: isPro ? "airpodspro" : "airpods", name: name, battery: barLevel,
+                      state: battery.leftCharging || battery.rightCharging ? .charging : .discharging,
+                      device: .airPods, editing: editing, updatedAt: updatedAt,
+                      levelText: podsLevelText, showsStaleNotice: true)
         }
-    }
-
-    private func caseRow(level: Int) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Image(systemName: isPro ? "airpodspro.chargingcase.wireless" : "airpods.chargingcase")
-                .font(.system(size: 17, weight: .regular))
-                .foregroundColor(.primary)
-                .frame(width: 26, height: 20, alignment: .center)
-
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text("\(name) Case").font(.system(size: 17, weight: .regular))
-                    Spacer()
-                    HStack(spacing: 6) {
-                        Image(systemName: "bolt.fill")
-                            .font(.system(size: 12, weight: .medium))
-                            .opacity(battery.caseCharging ? 1 : 0)
-                        Text("\(level)%").font(.system(size: 17, weight: .regular))
-                    }
-                }
-                BatteryBar(level: level).frame(height: 1)
-            }
+        if let caseLevel = battery.case {
+            DeviceRow(icon: isPro ? "airpodspro.chargingcase.wireless" : "airpods.chargingcase",
+                      name: "\(name) Case", battery: caseLevel,
+                      state: battery.caseCharging ? .charging : .discharging,
+                      device: .airPodsCase, editing: editing, updatedAt: updatedAt)
         }
     }
 
@@ -503,73 +486,28 @@ struct AirPodsRow: View {
     }
 }
 
-// MARK: - Accessory row (keyboard / mouse / trackpad)
-
-struct AccessoryRow: View {
-    let accessory: AccessoryBattery
-
-    @State private var expanded = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
-                Image(systemName: accessory.icon)
-                    .font(.system(size: 17, weight: .regular))
-                    .foregroundColor(.primary)
-                    .frame(width: 26, height: 20, alignment: .center)
-
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text(accessory.name).font(.system(size: 17, weight: .regular))
-                        Spacer()
-                        HStack(spacing: 6) {
-                            Image(systemName: "bolt.fill")
-                                .font(.system(size: 12, weight: .medium))
-                                .opacity(accessory.chargingKnown && accessory.charging ? 1 : 0)
-                                .help("Charging")
-                            Text("\(accessory.level)%").font(.system(size: 17, weight: .regular))
-                        }
-                    }
-                    BatteryBar(level: accessory.level).frame(height: 1)
-                }
-            }
-            .contentShape(Rectangle())
-            .onTapGesture {
-                withAnimation(popupExpandAnimation) { expanded.toggle() }
-            }
-
-            if expanded {
-                NotificationThresholdRow(device: accessory.batteryDevice, accessory: accessory)
-                    .padding(.leading, 38)
-                    .padding(.top, -2)
-                    .transition(.opacity)
-            }
-        }
-    }
-}
-
 // MARK: - Notification threshold row
 
 struct NotificationThresholdRow: View {
     let device: BatteryDevice
-    var accessory: AccessoryBattery? = nil
-    var readingDate: Date? = nil
+    let id: String
+    let editing: Bool
+    let updatedAt: Date?
+    let showsUpdateAge: Bool
     @ObservedObject private var settings = AppSettings.shared
     @EnvironmentObject private var monitor: DeviceBatteryMonitor
 
-    private var updatedAt: Date? {
-        // Never substitute another mouse/keyboard's timestamp for this device,
-        // including when its user-assigned Bluetooth name changes its category.
-        if let accessory { return accessory.updatedAt }
-        return readingDate ?? monitor.syncTimes[device.rawValue]
-    }
+    @State private var orderWhileTyping: [Int]?
 
     var body: some View {
+        let rules = settings.rules(for: device, id: id)
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text("Notifications")
-                    .font(.system(size: 12))
-                    .foregroundColor(.secondary)
+                if editing || rules.contains(where: \.enabled) {
+                    Text("Notifications")
+                        .font(.system(size: 12))
+                        .foregroundColor(.secondary)
+                }
                 Spacer()
                 if device == .mac, let mac = monitor.macBattery {
                     if let mins = mac.minutesToFull {
@@ -585,7 +523,7 @@ struct NotificationThresholdRow: View {
                             .font(.system(size: 12))
                             .foregroundColor(.secondary)
                     }
-                } else if accessory != nil || updatedAt != nil {
+                } else if showsUpdateAge || updatedAt != nil {
                     TimelineView(.periodic(from: .now, by: 30)) { context in
                         Text(BatteryUpdateAge.text(since: updatedAt, at: context.date))
                             .font(.system(size: 12))
@@ -593,18 +531,135 @@ struct NotificationThresholdRow: View {
                     }
                 }
             }
-            HStack(spacing: 6) {
-                ForEach((device == .headphones || device == .airPodsCase) ? [20] : [20, 80, 100], id: \.self) { threshold in
-                    ThresholdToggleButton(
-                        label: threshold == 20 ? "↓20%" : threshold == 80 ? "↑80%" : "100%",
-                        enabled: settings.isThresholdEnabled(device: device, threshold: threshold)
-                    ) {
-                        settings.toggleThreshold(device: device, threshold: threshold)
+            let sortedIndices = rules.indices.sorted { lhs, rhs in
+                let left = rules[lhs]
+                let right = rules[rhs]
+                if left.enabled != right.enabled { return left.enabled }
+                if left.percent != right.percent { return left.percent < right.percent }
+                return lhs < rhs
+            }
+            if editing {
+                HStack(alignment: .top, spacing: 6) {
+                    ForEach(orderWhileTyping ?? sortedIndices, id: \.self) { index in
+                        ThresholdEditor(rule: rules[index], lowBatteryOnly: device.lowBatteryOnly, index: index,
+                                        focusChanged: { focused in
+                            orderWhileTyping = focused ? sortedIndices : nil
+                        }) {
+                            settings.setRule($0, at: index, device: device, id: id)
+                        }
+                    }
+                }
+            } else {
+                HStack(spacing: 6) {
+                    ForEach(sortedIndices, id: \.self) { index in
+                        let rule = rules[index]
+                        if rule.enabled {
+                            let symbol = rule.percent == 100 || rule.direction == .equal ? "" : rule.direction.symbol
+                            ThresholdToggleButton(label: "\(symbol)\(rule.percent)%", enabled: rule.enabled) {
+                                var updated = rule
+                                updated.enabled.toggle()
+                                settings.setRule(updated, at: index, device: device, id: id)
+                            }
+                        }
                     }
                 }
             }
         }
+        .onChange(of: editing) { _ in orderWhileTyping = nil }
         .modifier(IsolatedGeometry())
+    }
+}
+
+private struct ThresholdEditor: View {
+    private enum Mode: Hashable {
+        case below, above, equal, none
+    }
+
+    let rule: BatteryNotificationRule
+    let lowBatteryOnly: Bool
+    let index: Int
+    let focusChanged: (Bool) -> Void
+    let update: (BatteryNotificationRule) -> Void
+    @State private var percentText = ""
+    @FocusState private var editingPercent: Bool
+
+    private var mode: Mode {
+        guard rule.enabled else { return .none }
+        switch rule.direction {
+        case .below: return .below
+        case .above: return .above
+        case .equal: return .equal
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 5) {
+            Picker("Notification \(index + 1)", selection: Binding(
+                get: { mode },
+                set: { (selection: Mode) in
+                    var updated = rule
+                    updated.enabled = selection != .none
+                    switch selection {
+                    case .below: updated.direction = .below
+                    case .above: updated.direction = .above
+                    case .equal: updated.direction = .equal
+                    case .none: break
+                    }
+                    update(updated)
+                }
+            )) {
+                if !lowBatteryOnly {
+                    Text("Above").tag(Mode.above)
+                    Text("Equal").tag(Mode.equal)
+                }
+                Text("Below").tag(Mode.below)
+                Text("None").tag(Mode.none)
+            }
+            .pickerStyle(.menu)
+            .labelsHidden()
+
+            if mode != .none {
+                HStack(spacing: 2) {
+                    if rule.percent != 100 || rule.direction == .equal {
+                        Text(rule.direction.symbol)
+                            .accessibilityHidden(true)
+                    }
+                    TextField("Percentage for notification \(index + 1)", text: Binding(
+                        get: { percentText },
+                        set: { text in
+                            if text.isEmpty {
+                                percentText = ""
+                            } else if text.allSatisfy({ $0.isASCII && $0.isNumber }),
+                                      let percent = Int(text), (1...100).contains(percent) {
+                                percentText = String(percent)
+                                var updated = rule
+                                updated.percent = percent
+                                update(updated)
+                            }
+                        }
+                    ))
+                    .labelsHidden()
+                    .multilineTextAlignment(.trailing)
+                    .textFieldStyle(.plain)
+                    .frame(minWidth: 24)
+                    .focused($editingPercent)
+                    .onChange(of: editingPercent) { focused in
+                        if !focused { percentText = String(rule.percent) }
+                        focusChanged(focused)
+                    }
+                    .onSubmit { editingPercent = false }
+                    Text("%").accessibilityHidden(true)
+                }
+                .font(.system(size: 15))
+                .padding(.horizontal, 5)
+                .padding(.vertical, 3)
+                .background(RoundedRectangle(cornerRadius: 5).strokeBorder(Color.secondary.opacity(0.5)))
+                .onAppear { percentText = String(rule.percent) }
+            }
+        }
+        .controlSize(.small)
+        .frame(width: lowBatteryOnly ? 70 : nil)
+        .frame(maxWidth: lowBatteryOnly ? nil : .infinity)
     }
 }
 

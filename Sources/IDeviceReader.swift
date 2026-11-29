@@ -10,6 +10,7 @@ struct WatchBattery {
 }
 
 struct PhoneBattery: Codable, Identifiable {
+    var settingsID: String { id.isEmpty ? "phone" : "phone.\(id)" }
     let id: String
     let name: String
     let level: Int

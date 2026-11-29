@@ -14,7 +14,10 @@ final class WidgetSnapshotPublisher {
     private static let logger = Logger(subsystem: "me.yura.barttery", category: "Widget")
 
     init(monitor: DeviceBatteryMonitor) {
-        changes = monitor.objectWillChange
+        changes = Publishers.Merge(
+            monitor.objectWillChange,
+            AppSettings.shared.$hiddenDeviceIDs.dropFirst().map { _ in () }
+        )
             .debounce(for: .milliseconds(500), scheduler: DispatchQueue.main)
             .sink { [weak self, weak monitor] _ in
                 guard let self, let monitor else { return }
@@ -96,11 +99,11 @@ final class WidgetSnapshotPublisher {
 }
 
 extension DeviceBatteryMonitor {
-    func widgetSnapshot(at date: Date = Date()) -> WidgetBatterySnapshot {
+    func widgetSnapshot(at date: Date = Date(), settings: AppSettings = .shared) -> WidgetBatterySnapshot {
         var devices: [WidgetBatteryDevice] = []
         func append(_ id: String, _ name: String, _ symbol: String, _ level: Int?, _ charging: Bool,
-                    paused: Bool = false, updatedAt: Date, chargingKnown: Bool = true) {
-            guard let level else { return }
+                    paused: Bool = false, updatedAt: Date, chargingKnown: Bool = true, settingsID: String? = nil) {
+            guard let level, settings.isVisible(settingsID ?? id) else { return }
             devices.append(WidgetBatteryDevice(id: id, name: name, symbol: symbol,
                                                level: min(100, max(0, level)),
                                                 isCharging: charging, isPaused: paused, updatedAt: updatedAt,
@@ -114,7 +117,7 @@ extension DeviceBatteryMonitor {
         }
         for phone in phones {
             append(widgetID(for: phone), phone.name, "iphone", phone.level, phone.charging == true,
-                   updatedAt: phone.updatedAt, chargingKnown: phone.charging != nil)
+                   updatedAt: phone.updatedAt, chargingKnown: phone.charging != nil, settingsID: phone.settingsID)
         }
         append("pad", padName, "ipad", padBattery, padCharging,
                updatedAt: syncTimes[BatteryDevice.pad.rawValue] ?? .distantPast)
@@ -125,13 +128,13 @@ extension DeviceBatteryMonitor {
             append("airpods", airPodsName, "airpods", level,
                    pods.leftCharging || pods.rightCharging, updatedAt: updatedAt)
             append("airpods.case", "\(airPodsName) Case", "airpods.chargingcase", pods.case,
-                   pods.caseCharging, updatedAt: updatedAt)
+                   pods.caseCharging, updatedAt: updatedAt, settingsID: BatteryDevice.airPodsCase.rawValue)
         }
         if let watch = watchBattery {
             append("watch", watch.name, "applewatch", watch.level, watch.isCharging,
                    updatedAt: watch.updatedAt, chargingKnown: watch.chargingKnown)
         }
-        for accessory in accessories {
+        for accessory in accessories where settings.isVisible(accessory.settingsID) {
             devices.append(WidgetBatteryDevice(accessory: accessory))
         }
         return WidgetBatterySnapshot(devices: devices, writtenAt: date)

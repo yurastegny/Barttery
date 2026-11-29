@@ -16,6 +16,11 @@ struct AccessoryBattery {
     var isBluetoothHeadset: Bool = false
 
     var displayID: String { deviceID ?? "name:\(name)" }
+    var legacySettingsID: String { "accessory.\(displayID)" }
+    var settingsID: String {
+        guard deviceID == nil, let bluetoothAddress, !bluetoothAddress.isEmpty else { return legacySettingsID }
+        return "accessory.bt:\(bluetoothAddress.lowercased())"
+    }
 
     func renamed(_ displayName: String) -> AccessoryBattery {
         AccessoryBattery(name: displayName, level: level, charging: charging,
