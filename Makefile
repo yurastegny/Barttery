@@ -97,7 +97,7 @@ widgets-check:
 widget-preview:
 	@mkdir -p .build
 	xcrun swiftc -parse-as-library -D WIDGET_RENDER -target arm64-apple-macos14.0 \
-		Sources/WidgetSnapshot.swift Widgets/BartteryWidget.swift Tests/WidgetPreview.swift \
+		Sources/WidgetSnapshot.swift Sources/WidgetConfiguration.swift Widgets/BartteryWidget.swift Tests/WidgetPreview.swift \
 		-o .build/widget-preview
 	.build/widget-preview
 

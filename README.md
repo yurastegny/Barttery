@@ -143,6 +143,12 @@ installation is required. Launch Barttery from Applications, then right-click th
 desktop → **Edit Widgets** → search for **Barttery** and choose a layout. Keep
 Barttery running to provide fresh battery readings.
 
+Right-click an added widget and choose **Edit Widget** to select its devices.
+Each widget has its own selection. Leave the selection empty for automatic mode,
+which follows device visibility in Barttery. Explicit selections can include hidden
+devices, preserve the chosen order, and show **No data** when a device is unavailable.
+The layout limits how many selected devices are displayed.
+
 Barttery includes four WidgetKit variants: a small square with one device, a small
 square with four devices (2×2), the original medium rectangle with four devices,
 and a table with device icons, names, percentages, and charging/paused status.

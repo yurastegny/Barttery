@@ -1,33 +1,44 @@
 import SwiftUI
 import WidgetKit
+import AppIntents
 
 struct BatteryEntry: TimelineEntry {
     let date: Date
     let snapshot: WidgetBatterySnapshot
 }
 
-struct BatteryTimelineProvider: TimelineProvider {
+struct BatteryTimelineProvider<Configuration: WidgetConfigurationIntent & BatterySelection>: AppIntentTimelineProvider {
+    typealias Intent = Configuration
     var layout: WidgetBatteryLayout = .fourWide
 
     func placeholder(in context: Context) -> BatteryEntry {
         BatteryEntry(date: Date(), snapshot: .placeholder(layout: layout))
     }
 
-    func getSnapshot(in context: Context, completion: @escaping (BatteryEntry) -> Void) {
-        completion(BatteryEntry(date: Date(), snapshot: context.isPreview ? .placeholder(layout: layout) : WidgetSnapshotStore.read()))
+    private func snapshot(for configuration: Configuration) -> WidgetBatterySnapshot {
+        let snapshot = WidgetSnapshotStore.read()
+        let selection = configuration.selectedDevices.prefix(layout.capacity).map {
+            WidgetBatteryDevice(id: $0.id, name: $0.name, symbol: $0.symbol,
+                                level: -1, isCharging: false, updatedAt: .distantPast,
+                                chargingKnown: false)
+        }
+        return snapshot.selecting(selection)
     }
 
-    func getTimeline(in context: Context, completion: @escaping (Timeline<BatteryEntry>) -> Void) {
+    func snapshot(for configuration: Configuration, in context: Context) async -> BatteryEntry {
+        BatteryEntry(date: Date(), snapshot: context.isPreview ? .placeholder(layout: layout) : snapshot(for: configuration))
+    }
+
+    func timeline(for configuration: Configuration, in context: Context) async -> Timeline<BatteryEntry> {
         let now = Date()
-        let snapshot = WidgetSnapshotStore.read()
-        // Pre-schedule freshness transitions even if the host app stops running.
+        let snapshot = snapshot(for: configuration)
         let expiryDates = Set(snapshot.displayedDevices(for: layout).map {
             $0.updatedAt.addingTimeInterval(WidgetBatterySnapshot.staleInterval)
         }.filter { $0 > now }).sorted()
         let entries = [BatteryEntry(date: now, snapshot: snapshot)] + expiryDates.map {
             BatteryEntry(date: $0, snapshot: snapshot)
         }
-        completion(Timeline(entries: entries, policy: .after(now.addingTimeInterval(15 * 60))))
+        return Timeline(entries: entries, policy: .after(now.addingTimeInterval(15 * 60)))
     }
 }
 
@@ -146,7 +157,7 @@ private struct BatteryTableRow: View {
                 .foregroundStyle(tint)
                 .opacity(device.statusSymbol != nil || stale ? 1 : 0)
                 .frame(width: 14)
-            Text("\(device.level)%")
+            Text(device.level < 0 ? "No data" : "\(device.level)%")
                 .font(.system(size: 13, weight: .semibold, design: .rounded))
                 .monospacedDigit()
                 .foregroundStyle(tint)
@@ -154,7 +165,7 @@ private struct BatteryTableRow: View {
         }
         .foregroundStyle(stale ? .secondary : .primary)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(device.name), \(device.level)%")
+        .accessibilityLabel(device.level < 0 ? "\(device.name), No data" : "\(device.name), \(device.level)%")
         .accessibilityValue(stale ? "Out of date" : device.statusDescription)
     }
 }
@@ -189,7 +200,7 @@ private struct BatteryRing: View {
             .frame(width: size, height: size)
             VStack(spacing: 0) {
                 HStack(spacing: 3) {
-                    Text("\(device.level)%")
+                    Text(device.level < 0 ? "No data" : "\(device.level)%")
                         .font(.system(size: compact ? 11 : (single ? 20 : 14), weight: .semibold, design: .rounded))
                         .monospacedDigit()
                     // Standalone glyphs survive glass/tinted rendering without a badge background.
@@ -209,7 +220,7 @@ private struct BatteryRing: View {
         }
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(device.name), \(device.level)%")
+        .accessibilityLabel(device.level < 0 ? "\(device.name), No data" : "\(device.name), \(device.level)%")
         .accessibilityValue(stale ? "Out of date" : device.statusDescription)
     }
 
@@ -228,7 +239,7 @@ struct BartteryWidgets: WidgetBundle {
 
 struct BartteryWidget: Widget {
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: WidgetSnapshotStore.widgetKind, provider: BatteryTimelineProvider()) { entry in
+        AppIntentConfiguration(kind: WidgetSnapshotStore.widgetKind, intent: BatteriesConfiguration.self, provider: BatteryTimelineProvider<BatteriesConfiguration>()) { entry in
             BatteryWidgetView(entry: entry)
         }
         .configurationDisplayName("Batteries")
@@ -239,7 +250,7 @@ struct BartteryWidget: Widget {
 
 struct SingleBatteryWidget: Widget {
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: WidgetBatteryLayout.single.widgetKind, provider: BatteryTimelineProvider(layout: .single)) { entry in
+        AppIntentConfiguration(kind: WidgetBatteryLayout.single.widgetKind, intent: SingleBatteryConfiguration.self, provider: BatteryTimelineProvider<SingleBatteryConfiguration>(layout: .single)) { entry in
             BatteryWidgetView(entry: entry, layout: .single)
         }
         .configurationDisplayName("Battery · 1 device")
@@ -250,7 +261,7 @@ struct SingleBatteryWidget: Widget {
 
 struct FourSquareBatteryWidget: Widget {
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: WidgetBatteryLayout.fourSquare.widgetKind, provider: BatteryTimelineProvider(layout: .fourSquare)) { entry in
+        AppIntentConfiguration(kind: WidgetBatteryLayout.fourSquare.widgetKind, intent: BatteriesConfiguration.self, provider: BatteryTimelineProvider<BatteriesConfiguration>(layout: .fourSquare)) { entry in
             BatteryWidgetView(entry: entry, layout: .fourSquare)
         }
         .configurationDisplayName("Batteries · 4 devices")
@@ -261,7 +272,7 @@ struct FourSquareBatteryWidget: Widget {
 
 struct TableBatteryWidget: Widget {
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: WidgetBatteryLayout.table.widgetKind, provider: BatteryTimelineProvider(layout: .table)) { entry in
+        AppIntentConfiguration(kind: WidgetBatteryLayout.table.widgetKind, intent: BatteriesConfiguration.self, provider: BatteryTimelineProvider<BatteriesConfiguration>(layout: .table)) { entry in
             BatteryWidgetView(entry: entry, layout: .table)
         }
         .configurationDisplayName("Batteries · Table")

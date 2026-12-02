@@ -62,6 +62,7 @@ struct WidgetBatterySnapshot: Codable, Equatable {
     static let staleInterval: TimeInterval = 30 * 60
     let devices: [WidgetBatteryDevice]
     let writtenAt: Date
+    var automaticDeviceIDs: [String]? = nil
 
     static let empty = WidgetBatterySnapshot(devices: [], writtenAt: .distantPast)
 
@@ -69,6 +70,21 @@ struct WidgetBatterySnapshot: Codable, Equatable {
 
     func displayedDevices(for layout: WidgetBatteryLayout) -> [WidgetBatteryDevice] {
         Array(devices.prefix(layout.capacity))
+    }
+
+    /// Explicit selections retain their order and never substitute another device.
+    /// A negative level represents a selected device with no current reading.
+    func selecting(_ selection: [WidgetBatteryDevice]) -> WidgetBatterySnapshot {
+        guard !selection.isEmpty else {
+            guard let automaticDeviceIDs else { return self }
+            let visible = Set(automaticDeviceIDs)
+            return WidgetBatterySnapshot(devices: devices.filter { visible.contains($0.id) }, writtenAt: writtenAt)
+        }
+        var seen = Set<String>()
+        let selected = selection.filter { seen.insert($0.id).inserted }.map { requested in
+            devices.first(where: { $0.id == requested.id }) ?? requested
+        }
+        return WidgetBatterySnapshot(devices: selected, writtenAt: writtenAt)
     }
 
     static func placeholder(at date: Date = Date(), layout: WidgetBatteryLayout = .fourWide) -> WidgetBatterySnapshot {

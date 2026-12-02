@@ -35,7 +35,7 @@ final class WidgetSnapshotPublisher {
         do {
             try WidgetSnapshotStore.write(snapshot)
 
-            let ids = snapshot.devices.map(\.id)
+            let ids = snapshot.devices.map(\.id) + (snapshot.automaticDeviceIDs ?? [])
             let listChanged = ids != lastDeviceIDs
             lastDeviceIDs = ids
             if !hasPublishedSnapshot {
@@ -101,9 +101,11 @@ final class WidgetSnapshotPublisher {
 extension DeviceBatteryMonitor {
     func widgetSnapshot(at date: Date = Date(), settings: AppSettings = .shared) -> WidgetBatterySnapshot {
         var devices: [WidgetBatteryDevice] = []
+        var automaticDeviceIDs: [String] = []
         func append(_ id: String, _ name: String, _ symbol: String, _ level: Int?, _ charging: Bool,
                     paused: Bool = false, updatedAt: Date, chargingKnown: Bool = true, settingsID: String? = nil) {
-            guard let level, settings.isVisible(settingsID ?? id) else { return }
+            guard let level else { return }
+            if settings.isVisible(settingsID ?? id) { automaticDeviceIDs.append(id) }
             devices.append(WidgetBatteryDevice(id: id, name: name, symbol: symbol,
                                                level: min(100, max(0, level)),
                                                 isCharging: charging, isPaused: paused, updatedAt: updatedAt,
@@ -134,10 +136,12 @@ extension DeviceBatteryMonitor {
             append("watch", watch.name, "applewatch", watch.level, watch.isCharging,
                    updatedAt: watch.updatedAt, chargingKnown: watch.chargingKnown)
         }
-        for accessory in accessories where settings.isVisible(accessory.settingsID) {
-            devices.append(WidgetBatteryDevice(accessory: accessory))
+        for accessory in accessories {
+            let device = WidgetBatteryDevice(accessory: accessory)
+            devices.append(device)
+            if settings.isVisible(accessory.settingsID) { automaticDeviceIDs.append(device.id) }
         }
-        return WidgetBatterySnapshot(devices: devices, writtenAt: date)
+        return WidgetBatterySnapshot(devices: devices, writtenAt: date, automaticDeviceIDs: automaticDeviceIDs)
     }
 }
 

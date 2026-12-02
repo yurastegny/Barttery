@@ -23,6 +23,25 @@ final class WidgetSnapshotTests: XCTestCase {
         XCTAssertEqual(Set(WidgetBatteryLayout.allCases.map(\.widgetKind)).count, 4)
     }
 
+    func testExplicitSelectionPreservesOrderAndUnavailableDevice() {
+        let snapshot = WidgetBatterySnapshot.placeholder()
+        let missing = WidgetBatteryDevice(id: "missing", name: "My device", symbol: "iphone",
+                                          level: -1, isCharging: false, updatedAt: .distantPast)
+        let selected = snapshot.selecting([snapshot.devices[2], missing, snapshot.devices[0], missing])
+        XCTAssertEqual(selected.devices.map(\.id), ["airpods", "missing", "mac"])
+        XCTAssertEqual(selected.devices[1].level, -1)
+        XCTAssertEqual(snapshot.selecting([]), snapshot)
+    }
+
+    func testAutomaticVisibilityDoesNotLimitExplicitSelection() throws {
+        var snapshot = WidgetBatterySnapshot.placeholder()
+        snapshot.automaticDeviceIDs = ["phone"]
+        XCTAssertEqual(snapshot.selecting([]).devices.map(\.id), ["phone"])
+        XCTAssertEqual(snapshot.selecting([snapshot.devices[0]]).devices.map(\.id), ["mac"])
+        let decoded = try JSONDecoder().decode(WidgetBatterySnapshot.self, from: JSONEncoder().encode(snapshot))
+        XCTAssertEqual(decoded.automaticDeviceIDs, ["phone"])
+    }
+
     func testChargingAndPausedIndicators() throws {
         let now = Date()
         let charging = WidgetBatteryDevice(id: "mac", name: "MacBook", symbol: "macbook", level: 80,
