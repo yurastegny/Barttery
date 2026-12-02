@@ -8,8 +8,8 @@ settings:
     DEVELOPMENT_TEAM: 4Y3FA3437G
     ENABLE_HARDENED_RUNTIME: YES
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.3.0"
-    CURRENT_PROJECT_VERSION: "14"
+    MARKETING_VERSION: "1.3.1"
+    CURRENT_PROJECT_VERSION: "15"
     CODE_SIGN_STYLE: Automatic
     # The bundled USB/Wi-Fi helpers are currently Apple Silicon only.
     ARCHS: arm64
