@@ -6,6 +6,26 @@
     <description>Signed updates for Barttery.</description>
     <language>en</language>
         <item>
+            <title>1.3.1</title>
+            <pubDate>Thu, 03 Dec 2026 03:32:40 +0500</pubDate>
+            <sparkle:version>15</sparkle:version>
+            <sparkle:shortVersionString>1.3.1</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <description sparkle:format="markdown"><![CDATA[# Barttery 1.3.1
+
+- Fix desktop widgets showing blank or gray tiles and failing to load their settings.
+- Choose which devices appear in each widget using **Edit Widget**. The single-device widget supports selecting one device; other layouts support a custom device list.
+- Keep an independent selection for each widget, including devices hidden from the menu bar. Leave the selection empty for automatic mode.
+- Preserve selected devices when readings are unavailable instead of substituting another device.
+
+Includes desktop widgets and Sparkle in-app updates. Signed with Developer ID and notarized by Apple.
+
+Apple Silicon Mac required. Widgets require macOS 14 or later; the menu bar app supports macOS 13 or later.
+]]></description>
+            <enclosure url="https://github.com/yurastegny/barttery/releases/download/v1.3.1/Barttery-1.3.1.dmg" length="8903578" type="application/octet-stream" sparkle:edSignature="91MvrDY54hflWyrwhIX/U+Ce1GHbRWXo1yvlUJ7Z8fzvt1WLWw28EZJORL5C39zvdkwncoe7Vs0gm62ITTW/DA=="/>
+        </item>
+        <item>
             <title>1.3.0</title>
             <pubDate>Sun, 29 Nov 2026 14:08:14 +0500</pubDate>
             <sparkle:version>13</sparkle:version>
