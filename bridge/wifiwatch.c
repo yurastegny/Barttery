@@ -485,9 +485,71 @@ typedef struct {
     char     buid[128];
 } wifi_state_t;
 
-static void wifi_reset(wifi_state_t *st) {
+static void wifi_close_session(wifi_state_t *st) {
     if (st->ld_open) { conn_close(&st->ld, st->ctx); st->ld_open = 0; }
+}
+
+static void wifi_reset(wifi_state_t *st) {
+    wifi_close_session(st);
     if (st->ctx) { SSL_CTX_free(st->ctx); st->ctx = NULL; }
+}
+
+/* Recheck the phone's wireless-sync permission, including established sessions.
+ * Returns 1 when enabled, 0 when the phone explicitly reports it disabled and
+ * -1 when the state could not be read (timeout, missing value, protocol error).
+ * A failed query must not masquerade as "disabled": the established connection
+ * already proves that the phone is reachable over Wi-Fi. */
+static int wireless_sync_state(wifi_state_t *st) {
+    if (!st->ld_open) return -1;
+
+    plist_t req = xml_request("GetValue");
+    plist_dict_set_item(req, "Domain", plist_new_string("com.apple.mobile.wireless_lockdown"));
+    plist_dict_set_item(req, "Key", plist_new_string("EnableWifiConnections"));
+    int rc = conn_send_plist(&st->ld, req, 0);
+    plist_free(req);
+    if (rc != 0) { dbg("wireless: GetValue send failed"); return -1; }
+
+    plist_t resp = conn_recv_plist(&st->ld);
+    if (!resp) { dbg("wireless: GetValue failed"); return -1; }
+
+    int enabled = -1;
+    plist_t err = plist_dict_get_item(resp, "Error");
+    if (err) {
+        char *msg = NULL;
+        plist_get_string_val(err, &msg);
+        dbg("wireless: GetValue error: %s", msg ? msg : "?");
+        free(msg);
+    } else {
+        plist_t value = plist_dict_get_item(resp, "Value");
+        if (value) {
+            plist_type type = plist_get_node_type(value);
+            if (type == PLIST_BOOLEAN) {
+                enabled = plist_bool_val_is_true(value) ? 1 : 0;
+            } else if (type == PLIST_UINT) {
+                uint64_t number = 0;
+                plist_get_uint_val(value, &number);
+                enabled = number ? 1 : 0;
+            } else {
+                dbg("wireless: unexpected value type %d", (int)type);
+            }
+        } else {
+            dbg("wireless: no Value in response");
+        }
+    }
+    plist_free(resp);
+    return enabled;
+}
+
+/* Only an explicit "disabled" blocks the session; an unreadable state is logged
+ * and treated as usable so a transient hiccup cannot hide a working Watch. */
+static int wireless_sync_allowed(wifi_state_t *st) {
+    int state = wireless_sync_state(st);
+    if (state == 0) {
+        dbg("wireless sync is disabled; enable \"Show this iPhone when on Wi-Fi\" in Finder");
+        return 0;
+    }
+    if (state < 0) dbg("cannot read wireless sync state; continuing");
+    return 1;
 }
 
 static int wifi_prepare(wifi_state_t *st, const char *udid, const char *ip_override) {
@@ -534,6 +596,7 @@ static int wifi_prepare(wifi_state_t *st, const char *udid, const char *ip_overr
         if (ip && lockdown_open(ip, st->host_id, st->buid, st->ctx, &st->ld) == 0) {
             snprintf(st->ip, sizeof st->ip, "%s", ip);
             st->ld_open = 1;
+            if (!wireless_sync_allowed(st)) { wifi_close_session(st); return -1; }
             write_cached_ip(ip);
             return 0;
         }
@@ -547,6 +610,7 @@ static int wifi_prepare(wifi_state_t *st, const char *udid, const char *ip_overr
                     continue;
                 snprintf(st->ip, sizeof st->ip, "%s", g_ips[i]);
                 st->ld_open = 1;
+                if (!wireless_sync_allowed(st)) { wifi_close_session(st); continue; }
                 write_cached_ip(st->ip);
                 dbg("authenticated paired iPhone at %s", st->ip);
                 return 0;
@@ -555,6 +619,7 @@ static int wifi_prepare(wifi_state_t *st, const char *udid, const char *ip_overr
         wifi_reset(st);
         return -1;
     }
+    if (!wireless_sync_allowed(st)) { wifi_reset(st); return -1; }
     return 0;
 }
 
@@ -754,7 +819,14 @@ static int stream_watch(wifi_state_t *st, const char *udid, const char *ip_hint,
             next_heartbeat = time(NULL) + 15;
         }
         if (time(NULL) >= next_phone_poll) {
+            /* poll_phone reopens the lockdown session when it went away, so a
+             * battery-query hiccup must not end the live power-event stream. */
             poll_phone(st, udid);
+            if (st->ld_open && !wireless_sync_allowed(st)) {
+                conn_close(&c, st->ctx);
+                wifi_reset(st);
+                return -1;
+            }
             next_phone_poll = time(NULL) + POLL_S;
         }
         /* Check pending TLS plaintext before waiting on the socket. */

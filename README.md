@@ -69,7 +69,7 @@ listens for power events even when registry queries succeed.
 
 - Apple Silicon Mac (arm64) running macOS 13 Ventura or later (including macOS 27)
 - Desktop widgets require macOS 14 Sonoma or later
-- For iPhone / iPad / Apple Watch: connect via USB cable to Mac and enable Wi-Fi sync in Finder. On the first USB connection, you'll need to **Trust** the computer.
+- For iPhone / iPad / Apple Watch: connect via USB cable to Mac and enable Wi-Fi sync in Finder. On the first USB connection, you'll need to **Trust** the computer. Barttery does not change this setting for you, so wireless readings require it to be on.
 
 ## Installation
 
