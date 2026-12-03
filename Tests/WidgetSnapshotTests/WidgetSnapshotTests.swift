@@ -97,7 +97,7 @@ final class WidgetSnapshotTests: XCTestCase {
         XCTAssertFalse(device.isStale(at: now.addingTimeInterval(1799)))
         XCTAssertTrue(device.isStale(at: now.addingTimeInterval(1800)))
         let rewritten = WidgetBatterySnapshot(devices: [device], writtenAt: now.addingTimeInterval(3600))
-        XCTAssertTrue(rewritten.displayedDevices[0].isStale(at: rewritten.writtenAt))
+        XCTAssertTrue(rewritten.displayedDevices(for: .fourWide)[0].isStale(at: rewritten.writtenAt))
     }
 
     func testOnlyFirstFourDevicesAreDisplayed() {
@@ -105,8 +105,19 @@ final class WidgetSnapshotTests: XCTestCase {
         let extra = WidgetBatteryDevice(id: "mouse", name: "Mouse", symbol: "computermouse",
                                         level: 10, isCharging: false, updatedAt: Date())
         let snapshot = WidgetBatterySnapshot(devices: sample.devices + [extra], writtenAt: Date())
-        XCTAssertEqual(snapshot.displayedDevices.count, 4)
-        XCTAssertEqual(snapshot.displayedDevices.map(\.id), sample.devices.map(\.id))
-        XCTAssertTrue(WidgetBatterySnapshot.empty.displayedDevices.isEmpty)
+        XCTAssertEqual(snapshot.displayedDevices(for: .fourWide).count, 4)
+        XCTAssertEqual(snapshot.displayedDevices(for: .fourWide).map(\.id), sample.devices.map(\.id))
+        XCTAssertTrue(WidgetBatterySnapshot.empty.displayedDevices(for: .fourWide).isEmpty)
+    }
+
+    func testUnavailableDeviceStatusIsNoData() {
+        let device = WidgetBatteryDevice(id: "missing", name: "Missing", symbol: "iphone",
+                                         level: -1, isCharging: false, updatedAt: .distantPast)
+        XCTAssertEqual(device.statusDescription, "No data")
+        XCTAssertNil(device.statusSymbol)
+    }
+
+    func testDevicesOutliveTheStaleMarking() {
+        XCTAssertGreaterThan(DeviceRetention.timeout, WidgetBatterySnapshot.staleInterval)
     }
 }

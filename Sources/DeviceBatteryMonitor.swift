@@ -16,7 +16,7 @@ class DeviceBatteryMonitor: ObservableObject {
         var times: [String: Date] = [:]
         for key in ["pad", "watch"] {
             if let t = ud.object(forKey: "\(key).lastSyncTime") as? Date,
-               Date().timeIntervalSince(t) < 1800 {
+               Date().timeIntervalSince(t) < DeviceRetention.timeout {
                 times[key] = t
             }
         }
@@ -113,9 +113,10 @@ class DeviceBatteryMonitor: ObservableObject {
         retryTimer = nil
     }
 
-    /// Hide iPad and Watch rows whose last sync is older than 30 minutes.
+    /// Hide iPad and Watch rows whose last sync is older than the retention window
+    /// so the last reading stays visible as out of date for a while first.
     private func pruneStaleSyncTimes() {
-        let timeout: TimeInterval = 1800
+        let timeout = DeviceRetention.timeout
         let now = Date()
         if let t = syncTimes[BatteryDevice.pad.rawValue], now.timeIntervalSince(t) > timeout {
             padBattery = nil
@@ -386,7 +387,7 @@ class DeviceBatteryMonitor: ObservableObject {
 private func cachedBattery(_ device: String) -> Int? {
     let ud = UserDefaults.standard
     guard let t = ud.object(forKey: "\(device).lastSyncTime") as? Date,
-          Date().timeIntervalSince(t) < 1800 else { return nil }
+          Date().timeIntervalSince(t) < DeviceRetention.timeout else { return nil }
     return ud.object(forKey: "\(device).lastBattery") as? Int
 }
 

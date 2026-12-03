@@ -38,7 +38,8 @@ struct BatteryTimelineProvider<Configuration: WidgetConfigurationIntent & Batter
         let entries = [BatteryEntry(date: now, snapshot: snapshot)] + expiryDates.map {
             BatteryEntry(date: $0, snapshot: snapshot)
         }
-        return Timeline(entries: entries, policy: .after(now.addingTimeInterval(15 * 60)))
+        return Timeline(entries: entries,
+                        policy: .after(now.addingTimeInterval(WidgetBatterySnapshot.timelineFallbackInterval)))
     }
 }
 
@@ -73,7 +74,9 @@ struct BatteryWidgetView: View {
             if devices.isEmpty {
                 VStack(spacing: 6) {
                     Image(systemName: "battery.100percent").font(.title2)
-                    Text("Open Barttery to see your devices")
+                    Text(entry.snapshot.writtenAt == .distantPast
+                         ? "Open Barttery to see your devices"
+                         : "No devices selected")
                         .font(.caption).multilineTextAlignment(.center)
                 }
                 .foregroundStyle(.secondary)
@@ -124,7 +127,8 @@ struct BatteryWidgetView: View {
                 Label("Data may be out of date · Open Barttery", systemImage: "clock")
                     .font(.system(size: 10)).foregroundStyle(.secondary)
                     .lineLimit(1)
-            } else if devices.isEmpty && (layout == .fourWide || layout == .table) {
+            } else if devices.isEmpty && entry.snapshot.writtenAt == .distantPast
+                        && (layout == .fourWide || layout == .table) {
                 Text("Keep Barttery running to update batteries")
                     .font(.system(size: 10)).foregroundStyle(.secondary)
             }
@@ -152,10 +156,10 @@ private struct BatteryTableRow: View {
                 .font(.system(size: 12))
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Image(systemName: device.statusSymbol ?? "clock")
+            Image(systemName: stale ? "clock" : (device.statusSymbol ?? "clock"))
                 .font(.system(size: 11, weight: .bold))
                 .foregroundStyle(tint)
-                .opacity(device.statusSymbol != nil || stale ? 1 : 0)
+                .opacity(stale || device.statusSymbol != nil ? 1 : 0)
                 .frame(width: 14)
             Text(device.level < 0 ? "No data" : "\(device.level)%")
                 .font(.system(size: 13, weight: .semibold, design: .rounded))
@@ -204,7 +208,7 @@ private struct BatteryRing: View {
                         .font(.system(size: compact ? 11 : (single ? 20 : 14), weight: .semibold, design: .rounded))
                         .monospacedDigit()
                     // Standalone glyphs survive glass/tinted rendering without a badge background.
-                    if let statusSymbol = device.statusSymbol {
+                    if let statusSymbol = device.statusSymbol, !stale {
                         Image(systemName: statusSymbol)
                             .font(.system(size: compact ? 9 : (single ? 14 : 11), weight: .bold))
                             .foregroundStyle(tint)

@@ -80,7 +80,7 @@ extension WatchBattery {
 
     static func cached(from defaults: UserDefaults = .standard, at date: Date = Date()) -> WatchBattery? {
         guard let updatedAt = defaults.object(forKey: "watch.lastSyncTime") as? Date,
-              (-60..<1800).contains(date.timeIntervalSince(updatedAt)),
+              (-60..<DeviceRetention.timeout).contains(date.timeIntervalSince(updatedAt)),
               let level = defaults.object(forKey: "watch.lastLevel") as? Int,
               (0...100).contains(level) else { return nil }
         let status = WatchChargingObservation.cached(from: defaults, at: date)?.value(at: date)

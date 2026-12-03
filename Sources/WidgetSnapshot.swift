@@ -47,6 +47,7 @@ struct WidgetBatteryDevice: Codable, Equatable, Identifiable {
     }
 
     var statusDescription: String {
+        if level < 0 { return "No data" }
         if !chargingKnown { return "Battery \(level)%" }
         if isPaused { return "Charging paused" }
         return isCharging ? "Charging" : "On battery"
@@ -59,14 +60,19 @@ struct WidgetBatteryDevice: Codable, Equatable, Identifiable {
 }
 
 struct WidgetBatterySnapshot: Codable, Equatable {
+    /// A reading is shown as out of date after this interval without a measurement.
     static let staleInterval: TimeInterval = 30 * 60
+    /// Periodic reload while the host app is running. Kept inside WidgetKit's
+    /// daily budget; the timeline fallback below covers the app-not-running case.
+    static let refreshInterval: TimeInterval = 30 * 60
+    /// Fallback timeline cadence when the app is not running. Stale transitions
+    /// are still delivered at `staleInterval` through the timeline entries.
+    static let timelineFallbackInterval: TimeInterval = 90 * 60
     let devices: [WidgetBatteryDevice]
     let writtenAt: Date
     var automaticDeviceIDs: [String]? = nil
 
     static let empty = WidgetBatterySnapshot(devices: [], writtenAt: .distantPast)
-
-    var displayedDevices: [WidgetBatteryDevice] { Array(devices.prefix(4)) }
 
     func displayedDevices(for layout: WidgetBatteryLayout) -> [WidgetBatteryDevice] {
         Array(devices.prefix(layout.capacity))

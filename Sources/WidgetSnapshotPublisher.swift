@@ -49,12 +49,11 @@ final class WidgetSnapshotPublisher {
                 // launch the first snapshot is Mac-only, and the other readers report
                 // a second or two later. Reloading only on the value schedule left the
                 // widget showing that Mac-only draft.
-                requestReload(delay: 15, allKinds: true)
+                requestReload(delay: 3, allKinds: true)
             } else {
-                // Match the timeline cadence in BatteryTimelineProvider. Requesting a
-                // reload every few minutes burns WidgetKit's daily refresh budget, so
-                // later reloads get dropped and the widget looks frozen.
-                requestReload(delay: 15 * 60, allKinds: false)
+                // Keep periodic reloads inside WidgetKit's daily budget; the timeline
+                // fallback in BatteryTimelineProvider covers the app-not-running case.
+                requestReload(delay: WidgetBatterySnapshot.refreshInterval, allKinds: false)
             }
         } catch {
             let failure = error as NSError
@@ -70,7 +69,7 @@ final class WidgetSnapshotPublisher {
     private func requestReload(delay: TimeInterval, allKinds: Bool) {
         // Coalesce frequent BLE updates; WidgetKit also applies its own refresh budget.
         // A shorter pending reload wins, so a device-list change is not stuck behind
-        // an already-scheduled five-minute value refresh.
+        // an already-scheduled periodic refresh.
         if let pendingDelay = pendingReloadDelay, pendingDelay <= delay {
             return
         }
@@ -102,9 +101,11 @@ extension DeviceBatteryMonitor {
     func widgetSnapshot(at date: Date = Date(), settings: AppSettings = .shared) -> WidgetBatterySnapshot {
         var devices: [WidgetBatteryDevice] = []
         var automaticDeviceIDs: [String] = []
+        // SwiftUI ForEach in the widget identifies rows by id; never publish duplicates.
+        var seen = Set<String>()
         func append(_ id: String, _ name: String, _ symbol: String, _ level: Int?, _ charging: Bool,
                     paused: Bool = false, updatedAt: Date, chargingKnown: Bool = true, settingsID: String? = nil) {
-            guard let level else { return }
+            guard let level, seen.insert(id).inserted else { return }
             if settings.isVisible(settingsID ?? id) { automaticDeviceIDs.append(id) }
             devices.append(WidgetBatteryDevice(id: id, name: name, symbol: symbol,
                                                level: min(100, max(0, level)),
@@ -138,6 +139,7 @@ extension DeviceBatteryMonitor {
         }
         for accessory in accessories {
             let device = WidgetBatteryDevice(accessory: accessory)
+            guard seen.insert(device.id).inserted else { continue }
             devices.append(device)
             if settings.isVisible(accessory.settingsID) { automaticDeviceIDs.append(device.id) }
         }

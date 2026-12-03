@@ -157,8 +157,9 @@ replaces the old eight-ring widget. Remove any old eight-ring widget and add
 **Batteries · Table** from the gallery. Only the single-device ring layout shows
 the device name. All layouts use real readings from the running menu bar app;
 the extension does not access Bluetooth or USB itself. After 30 minutes without a
-measurement, a device is marked as out of date. WidgetKit controls refresh timing,
-so updates are not instantaneous.
+measurement, a device is marked as out of date; iPhone, iPad, and Apple Watch
+entries are dropped after an hour without a successful reading. WidgetKit controls
+refresh timing, so updates are not instantaneous.
 
 The automatic order is Mac, iPhone, iPad, AirPods, AirPods case, Apple Watch, then
 accessories. The first one, four, or eight available entries are shown, depending

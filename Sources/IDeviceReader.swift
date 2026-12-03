@@ -52,12 +52,12 @@ class IDeviceReader: NSObject {
         phoneUDID = defaults.string(forKey: "phone.lastUDID")
         if let data = defaults.data(forKey: "phone.readings"),
            let cached = try? PropertyListDecoder().decode([PhoneBattery].self, from: data) {
-            phones = cached.filter { Date().timeIntervalSince($0.updatedAt) < 1800 }
+            phones = cached.filter { Date().timeIntervalSince($0.updatedAt) < DeviceRetention.timeout }
             lastPhoneSuccess = cached.map(\.updatedAt).max()
         } else if let time = defaults.object(forKey: "phone.lastSyncTime") as? Date,
                   let level = defaults.object(forKey: "phone.lastBattery") as? Int {
             lastPhoneSuccess = time
-            if Date().timeIntervalSince(time) < 1800 {
+            if Date().timeIntervalSince(time) < DeviceRetention.timeout {
                 let reading = PhoneBattery(id: phoneUDID?.lowercased() ?? "", name: defaults.string(forKey: "phone.lastName") ?? "iPhone",
                                            level: level, charging: nil, updatedAt: time)
                 if phoneUDID == nil { legacyPhone = reading }
@@ -429,7 +429,8 @@ class IDeviceReader: NSObject {
             // battery measurement date and never inventing "not charging".
             publishWatch(watch)
         }
-        let deviceTimeout: TimeInterval = 1800
+        let recoveryTimeout: TimeInterval = 1800
+        let retentionTimeout = DeviceRetention.timeout
 
         // Restart bartbeat if stdout has been silent for 3 min — even when success
         // timestamps were already cleared. Otherwise a wedged daemon is never replaced.
@@ -445,22 +446,22 @@ class IDeviceReader: NSObject {
         let phoneSyncAge = lastPhoneSuccess.map { now.timeIntervalSince($0) }
         let padSyncAge = (ud.object(forKey: "pad.lastSyncTime") as? Date)
             .map { now.timeIntervalSince($0) }
-        if !silent, (phoneSyncAge ?? 0) > deviceTimeout || (padSyncAge ?? 0) > deviceTimeout {
+        if !silent, (phoneSyncAge ?? 0) > recoveryTimeout || (padSyncAge ?? 0) > recoveryTimeout {
             restartBartbeat()
         }
 
-        let padStale   = lastPadSuccess.map   { now.timeIntervalSince($0) > deviceTimeout } ?? false
+        let padStale   = lastPadSuccess.map   { now.timeIntervalSince($0) > retentionTimeout } ?? false
 
-        // Watch: hide after 30 minutes without a successful query
-        if let t = lastWatchSuccess, now.timeIntervalSince(t) > deviceTimeout {
+        // Watch: keep the last reading (marked out of date) for an hour.
+        if let t = lastWatchSuccess, now.timeIntervalSince(t) > retentionTimeout {
             lastWatchSuccess = nil
             DispatchQueue.main.async { [weak self] in self?.onWatchUpdate?(nil) }
         }
 
-        // iPhone / iPad: hide after 30 minutes
+        // iPhone / iPad: keep the last reading (marked out of date) for an hour.
         let previousPhoneCount = phones.count + (legacyPhone == nil ? 0 : 1)
-        phones.removeAll { now.timeIntervalSince($0.updatedAt) > deviceTimeout }
-        if let cached = legacyPhone, now.timeIntervalSince(cached.updatedAt) > deviceTimeout {
+        phones.removeAll { now.timeIntervalSince($0.updatedAt) > retentionTimeout }
+        if let cached = legacyPhone, now.timeIntervalSince(cached.updatedAt) > retentionTimeout {
             legacyPhone = nil
         }
         let activePhones = phones + (legacyPhone.map { [$0] } ?? [])
