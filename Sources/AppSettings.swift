@@ -149,16 +149,30 @@ class AppSettings: ObservableObject {
 
     func rules(for device: BatteryDevice, id: String) -> [BatteryNotificationRule] {
         let enabled = legacyThresholds[device.rawValue] ?? []
-        let defaults: [BatteryNotificationRule] = [
-            .init(direction: .below, percent: 20, enabled: enabled.contains(20)),
-            .init(direction: .above, percent: 80, enabled: enabled.contains(80)),
-            .init(direction: .above, percent: 100, enabled: enabled.contains(100)),
-            .init(direction: .below, percent: 50, enabled: false)
-        ]
-        let saved = notificationRules[id] ?? []
-        if device.lowBatteryOnly {
-            return [saved.first { $0.direction == .below } ?? defaults[0]]
+        let defaults: [BatteryNotificationRule]
+        if device == .airPodsCase {
+            defaults = [
+                .init(direction: .below, percent: 20, enabled: true),
+                .init(direction: .equal, percent: 100, enabled: true),
+                .init(direction: .above, percent: 80, enabled: false),
+                .init(direction: .below, percent: 50, enabled: false)
+            ]
+        } else if device.isAccessory {
+            defaults = [
+                .init(direction: .below, percent: 20, enabled: true),
+                .init(direction: .above, percent: 80, enabled: false),
+                .init(direction: .above, percent: 100, enabled: false),
+                .init(direction: .below, percent: 50, enabled: false)
+            ]
+        } else {
+            defaults = [
+                .init(direction: .below, percent: 20, enabled: enabled.contains(20)),
+                .init(direction: .above, percent: 80, enabled: enabled.contains(80)),
+                .init(direction: .above, percent: 100, enabled: enabled.contains(100)),
+                .init(direction: .below, percent: 50, enabled: false)
+            ]
         }
+        let saved = notificationRules[id] ?? []
         return Array(saved.prefix(defaults.count)) + defaults.dropFirst(saved.count)
     }
 
@@ -193,28 +207,19 @@ class AppSettings: ObservableObject {
 
     func setRule(_ rule: BatteryNotificationRule, at index: Int, device: BatteryDevice, id: String) {
         var rules = rules(for: device, id: id)
-        guard (1...100).contains(rule.percent), rules.indices.contains(index), rules[index] != rule,
-              !device.lowBatteryOnly || rule.direction == .below else { return }
+        guard (1...100).contains(rule.percent), rules.indices.contains(index), rules[index] != rule else { return }
         let newlyEnabled = rule.sendsNotifications && !rules[index].sendsNotifications && !rules.contains(rule)
-        if device.lowBatteryOnly, var saved = notificationRules[id],
-           let savedIndex = saved.firstIndex(where: { $0.direction == .below }) {
-            saved[savedIndex] = rule
-            notificationRules[id] = saved
-        } else if device.lowBatteryOnly, let saved = notificationRules[id] {
-            notificationRules[id] = [rule] + saved
-        } else {
-            rules[index] = rule
-            if rule.enabled {
-                // Moving a threshold onto an existing point must not leave two
-                // active rules with the same direction and percentage.
-                for other in rules.indices where other != index &&
-                    rules[other].direction == rule.direction && rules[other].percent == rule.percent {
-                    rules[other].enabled = false
-                    rules[other].muted = nil
-                }
+        rules[index] = rule
+        if rule.enabled {
+            // Moving a threshold onto an existing point must not leave two
+            // active rules with the same direction and percentage.
+            for other in rules.indices where other != index &&
+                rules[other].direction == rule.direction && rules[other].percent == rule.percent {
+                rules[other].enabled = false
+                rules[other].muted = nil
             }
-            notificationRules[id] = rules
         }
+        notificationRules[id] = rules
         persistRules()
         if newlyEnabled {
             NotificationManager.shared.requestPermission()

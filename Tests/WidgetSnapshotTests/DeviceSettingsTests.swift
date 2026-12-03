@@ -21,7 +21,7 @@ final class DeviceSettingsTests: XCTestCase {
         XCTAssertNil(defaults.object(forKey: "nm.phone.level"))
     }
 
-    func testLegacyCategoryThresholdsAndLowOnlyRulesSurviveReload() throws {
+    func testLegacyCategoryThresholdsAndFullRuleConfigurationSurviveReload() throws {
         let (suite, defaults) = try makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         let above = BatteryNotificationRule(direction: .above, percent: 88, enabled: true)
@@ -31,14 +31,48 @@ final class DeviceSettingsTests: XCTestCase {
 
         let settings = AppSettings(storage: defaults)
         XCTAssertNil(defaults.data(forKey: "notificationThresholds"))
-        XCTAssertEqual(settings.rules(for: .headphones, id: "accessory.test"), [below])
+        let headphoneRules = settings.rules(for: .headphones, id: "accessory.test")
+        XCTAssertEqual(headphoneRules.count, 4)
+        XCTAssertEqual(Array(headphoneRules.prefix(2)), [above, below])
+        XCTAssertEqual(headphoneRules.filter(\.enabled).map(\.percent), [88, 17])
+
         var disabled = below
         disabled.enabled = false
         settings.setRule(disabled, at: 0, device: .headphones, id: "accessory.test")
         let restored = AppSettings(storage: defaults)
-        XCTAssertEqual(restored.rules(for: .headphones, id: "accessory.test"), [disabled])
-        XCTAssertEqual(Array(restored.rules(for: .mouse, id: "accessory.test").prefix(2)), [above, disabled])
+        let restoredRules = restored.rules(for: .headphones, id: "accessory.test")
+        XCTAssertEqual(restoredRules[0], disabled)
+        XCTAssertEqual(restoredRules[1], below)
         XCTAssertEqual(restored.rules(for: .airPods, id: "airPods").filter(\.enabled).map(\.percent), [80, 100])
+    }
+
+    func testAirPodsCaseDefaultsToLowAndFullChargeAndAllowsAllFourRules() throws {
+        let (suite, defaults) = try makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = AppSettings(storage: defaults)
+        let rules = settings.rules(for: .airPodsCase, id: "airPodsCase")
+        XCTAssertEqual(rules.count, 4)
+        XCTAssertEqual(rules.filter(\.enabled).map(\.percent), [20, 100])
+        XCTAssertEqual(rules[0].direction, .below)
+        XCTAssertEqual(rules[1].direction, .equal)
+
+        let above = BatteryNotificationRule(direction: .above, percent: 80, enabled: true)
+        settings.setRule(above, at: 2, device: .airPodsCase, id: "airPodsCase")
+        let restored = AppSettings(storage: defaults)
+        XCTAssertEqual(restored.rules(for: .airPodsCase, id: "airPodsCase")[2], above)
+    }
+
+    func testThirdPartyAccessoriesDefaultToLowBatteryOnly() throws {
+        let (suite, defaults) = try makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = AppSettings(storage: defaults)
+        for device in [BatteryDevice.keyboard, .mouse, .trackpad, .headphones, .other] {
+            let rules = settings.rules(for: device, id: "thirdparty.\(device.rawValue)")
+            XCTAssertEqual(rules.count, 4, "\(device.rawValue)")
+            XCTAssertEqual(rules.filter(\.enabled).count, 1, "\(device.rawValue)")
+            XCTAssertEqual(rules.first(where: \.enabled)?.direction, .below, "\(device.rawValue)")
+            XCTAssertEqual(rules.first(where: \.enabled)?.percent, 20, "\(device.rawValue)")
+        }
     }
 
     func testCustomPercentagesSurviveReload() throws {

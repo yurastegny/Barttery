@@ -4,8 +4,13 @@ import AppKit
 enum BatteryDevice: String, CaseIterable {
     case mac, phone, pad, watch, airPods, airPodsCase, keyboard, mouse, trackpad, headphones, other
 
-    var lowBatteryOnly: Bool {
-        self == .airPodsCase || self == .headphones
+    /// Third-party accessories default to a single low-battery point; the rest
+    /// of the rules are added explicitly in Edit mode.
+    var isAccessory: Bool {
+        switch self {
+        case .keyboard, .mouse, .trackpad, .headphones, .other: return true
+        default: return false
+        }
     }
 
     var label: String {

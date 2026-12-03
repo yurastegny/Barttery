@@ -533,7 +533,7 @@ struct NotificationThresholdRow: View {
             if editing {
                 HStack(alignment: .top, spacing: 6) {
                     ForEach(orderWhileTyping ?? sortedIndices, id: \.self) { index in
-                        ThresholdEditor(rule: rules[index], lowBatteryOnly: device.lowBatteryOnly, index: index,
+                        ThresholdEditor(rule: rules[index], index: index,
                                         focusChanged: { focused in
                             orderWhileTyping = focused ? sortedIndices : nil
                         }) {
@@ -568,7 +568,6 @@ private struct ThresholdEditor: View {
     }
 
     let rule: BatteryNotificationRule
-    let lowBatteryOnly: Bool
     let index: Int
     let focusChanged: (Bool) -> Void
     let update: (BatteryNotificationRule) -> Void
@@ -601,10 +600,8 @@ private struct ThresholdEditor: View {
                     update(updated)
                 }
             )) {
-                if !lowBatteryOnly {
-                    Text("Above").tag(Mode.above)
-                    Text("Equal").tag(Mode.equal)
-                }
+                Text("Above").tag(Mode.above)
+                Text("Equal").tag(Mode.equal)
                 Text("Below").tag(Mode.below)
                 Text("None").tag(Mode.none)
             }
@@ -649,8 +646,7 @@ private struct ThresholdEditor: View {
             }
         }
         .controlSize(.small)
-        .frame(width: lowBatteryOnly ? 70 : nil)
-        .frame(maxWidth: lowBatteryOnly ? nil : .infinity)
+        .frame(maxWidth: .infinity)
         .onChange(of: rule) { newRule in
             // The ForEach identifies editors by array index; after a re-sort an
             // editor can represent a different rule. Keep the text in sync with
