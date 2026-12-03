@@ -73,8 +73,8 @@ listens for power events even when registry queries succeed.
 
 ## Installation
 
-Version **1.2.2** fixes iPhone/Apple Watch device helper loading and accessory
-last-update timestamps. It includes Sparkle in-app updates, the desktop widget, and a Liquid
+Version **1.3.1** adds per-widget device selection and fixes widget loading.
+It includes Sparkle in-app updates, the desktop widget, and a Liquid
 Glass icon on macOS 26 and later. Both the app and DMG are signed with
 Developer ID and notarized by Apple; no Gatekeeper exception is normally needed.
 
@@ -157,9 +157,8 @@ replaces the old eight-ring widget. Remove any old eight-ring widget and add
 **Batteries · Table** from the gallery. Only the single-device ring layout shows
 the device name. All layouts use real readings from the running menu bar app;
 the extension does not access Bluetooth or USB itself. After 30 minutes without a
-measurement, a device is marked as out of date; iPhone, iPad, and Apple Watch
-entries are dropped after an hour without a successful reading. WidgetKit controls
-refresh timing, so updates are not instantaneous.
+measurement, the device is hidden from the menu and from automatic widget lists.
+WidgetKit controls refresh timing, so updates are not instantaneous.
 
 The automatic order is Mac, iPhone, iPad, AirPods, AirPods case, Apple Watch, then
 accessories. The first one, four, or eight available entries are shown, depending

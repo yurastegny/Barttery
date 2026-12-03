@@ -21,6 +21,10 @@ trap 'rm -rf "$staging"' EXIT
 
 ${MAKE:-make} build SIGN="$SIGN" SIGN_FLAGS="--options runtime --timestamp"
 codesign --verify --deep --strict --verbose=2 Barttery.app
+if [ ! -d Barttery.app/Contents/PlugIns/BartteryWidget.appex ]; then
+    echo "WARNING: this SwiftPM build contains no desktop widget." >&2
+    echo "Use the Xcode archive for releases that must include BartteryWidget." >&2
+fi
 
 # Notarize and staple the app itself so it also works when copied out of the DMG.
 ditto -c -k --keepParent Barttery.app "$staging/Barttery.zip"

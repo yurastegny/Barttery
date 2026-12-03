@@ -71,8 +71,8 @@ func renderBatteryIcon(level: Int, state: ChargeState) -> NSImage {
     if hasSymbol {
         NSColor.black.setFill()
         let symX = startX + tSize.width + symGap
-        if state == .charging { drawLightning(x: symX, y: 1.5, w: symW, h: bodyH - 3) }
-        else                  { drawPause   (x: symX, y: 1.5, w: symW, h: bodyH - 3) }
+        if state == .paused { drawPause   (x: symX, y: 1.5, w: symW, h: bodyH - 3) }
+        else                 { drawLightning(x: symX, y: 1.5, w: symW, h: bodyH - 3) }
     }
 
     NSGraphicsContext.restoreGraphicsState()

@@ -64,6 +64,7 @@ typedef struct {
 } conn_t;
 
 static int conn_read(conn_t *c, void *buf, size_t n) {
+    if (!c || (!c->ssl && c->fd < 0)) return -1;
     size_t got = 0;
     while (got < n) {
         int r;
@@ -76,6 +77,7 @@ static int conn_read(conn_t *c, void *buf, size_t n) {
 }
 
 static int conn_write(conn_t *c, const void *buf, size_t n) {
+    if (!c || (!c->ssl && c->fd < 0)) return -1;
     size_t sent = 0;
     while (sent < n) {
         int r;
@@ -162,7 +164,6 @@ static int tcp_connect_ip(const char *ip, int port) {
             int err = 0; socklen_t elen = sizeof err;
             getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &elen);
             if (err != 0) { close(fd); return -1; }
-            r = 0;
         } else {
             close(fd);
             return -1;
@@ -623,6 +624,32 @@ static int wifi_prepare(wifi_state_t *st, const char *udid, const char *ip_overr
     return 0;
 }
 
+/* Companion replies occasionally wrap a scalar in a one-element array. */
+static plist_t plist_unwrap_value(plist_t v) {
+    if (v && plist_get_node_type(v) == PLIST_ARRAY && plist_array_get_size(v) > 0)
+        return plist_array_get_item(v, 0);
+    return v;
+}
+
+static int plist_int_value(plist_t v) {
+    v = plist_unwrap_value(v);
+    if (!v) return -1;
+    plist_type type = plist_get_node_type(v);
+    if (type == PLIST_UINT) {
+        uint64_t u = 0; plist_get_uint_val(v, &u); return (int)u;
+    }
+    if (type == PLIST_INT) {
+        int64_t i = 0; plist_get_int_val(v, &i); return (int)i;
+    }
+    if (type == PLIST_STRING) {
+        char *s = NULL; plist_get_string_val(v, &s);
+        int result = s ? atoi(s) : -1;
+        free(s);
+        return result;
+    }
+    return -1;
+}
+
 static int read_watch(wifi_state_t *st, const char *udid, const char *ip_override,
                       char *name, size_t name_len,
                       char *model, size_t model_len,
@@ -671,6 +698,7 @@ static int read_watch(wifi_state_t *st, const char *udid, const char *ip_overrid
         }
         plist_t dict = plist_dict_get_item(resp, "RetrievedValueDictionary");
         plist_t val = dict ? plist_dict_get_item(dict, keys[i]) : NULL;
+        val = plist_unwrap_value(val);
         if (val) {
             switch (i) {
             case 0: {
@@ -686,16 +714,8 @@ static int read_watch(wifi_state_t *st, const char *udid, const char *ip_overrid
                 break;
             }
             case 2: {
-                uint64_t u = 0;
-                if (plist_get_node_type(val) == PLIST_UINT) {
-                    plist_get_uint_val(val, &u);
-                    *level = (int)u;
-                } else {
-                    int64_t sval = 0;
-                    plist_get_int_val(val, &sval);
-                    *level = (int)sval;
-                }
-                got_level = 1;
+                int parsed = plist_int_value(val);
+                if (parsed >= 0) { *level = parsed; got_level = 1; }
                 break;
             }
             case 3:
@@ -738,6 +758,23 @@ static void emit_watch(const char *watch_udid, const char *name,
 
 /* ── main ────────────────────────────────────────────────────────────────── */
 
+static void json_escape(const char *in, char *out, size_t outlen);
+
+static char *ld_value_string(wifi_state_t *st, const char *key) {
+    plist_t req = xml_request("GetValue");
+    plist_dict_set_item(req, "Key", plist_new_string(key));
+    int rc = conn_send_plist(&st->ld, req, 0);
+    plist_free(req);
+    if (rc != 0) return NULL;
+    plist_t resp = conn_recv_plist(&st->ld);
+    if (!resp) return NULL;
+    plist_t value = plist_dict_get_item(resp, "Value");
+    char *s = NULL;
+    if (value && plist_get_node_type(value) == PLIST_STRING) plist_get_string_val(value, &s);
+    plist_free(resp);
+    return s;
+}
+
 static int stdin_alive(void) {
     fd_set f;
     FD_ZERO(&f); FD_SET(STDIN_FILENO, &f);
@@ -771,12 +808,20 @@ static void poll_phone(wifi_state_t *st, const char *udid) {
         plist_get_uint_val(capacity, &level);
     if (level <= 100) {
         plist_t charging = plist_dict_get_item(value, "BatteryIsCharging");
-        printf("{\"type\":\"phone\",\"udid\":\"%s\",\"level\":%llu",
-               udid, (unsigned long long)level);
+        char *device_name = ld_value_string(st, "DeviceName");
+        char *device_class = ld_value_string(st, "DeviceClass");
+        const char *type = device_class && strcasecmp(device_class, "ipad") == 0 ? "pad" : "phone";
+        char ename[512];
+        json_escape(device_name ? device_name : (strcmp(type, "pad") == 0 ? "iPad" : "iPhone"),
+                    ename, sizeof ename);
+        printf("{\"type\":\"%s\",\"udid\":\"%s\",\"name\":\"%s\",\"level\":%llu",
+               type, udid, ename, (unsigned long long)level);
         if (charging && plist_get_node_type(charging) == PLIST_BOOLEAN)
             printf(",\"charging\":%s", plist_bool_val_is_true(charging) ? "true" : "false");
         puts("}");
         fflush(stdout);
+        free(device_name);
+        free(device_class);
     } else {
         dbg("phone battery query failed; will reopen lockdown session");
         conn_close(&st->ld, st->ctx);
@@ -877,19 +922,29 @@ int main(int argc, char **argv) {
     signal(SIGCHLD, SIG_IGN);
 
     if (argc < 2) {
-        fprintf(stderr, "usage: %s PHONE_UDID [PHONE_IP] [--once]\n", argv[0]);
+        fprintf(stderr, "usage: %s PHONE_UDID [PHONE_IP] [--once|--phone]\n", argv[0]);
         return 2;
     }
     const char *udid    = argv[1];
     const char *ip_hint = (argc > 2 && argv[2][0] != '-') ? argv[2] : NULL;
     int once = (argc > 2 && strcmp(argv[2], "--once") == 0) ||
                (argc > 3 && strcmp(argv[3], "--once") == 0);
+    int phone_only = 0;
+    for (int i = 2; i < argc; i++)
+        if (strcmp(argv[i], "--phone") == 0) phone_only = 1;
 
     dbg("starting for %s", udid);
     char name[512] = "", model[128] = "", wid[128] = "";
     int level = -1, charging = 0;
     wifi_state_t st;
     memset(&st, 0, sizeof st);
+
+    if (phone_only) {
+        if (wifi_prepare(&st, udid, ip_hint) != 0) return 1;
+        poll_phone(&st, udid);
+        wifi_reset(&st);
+        return 0;
+    }
 
     for (;;) {
         int rc = read_watch(&st, udid, ip_hint, name, sizeof name, model, sizeof model,

@@ -41,6 +41,38 @@ final class DeviceSettingsTests: XCTestCase {
         XCTAssertEqual(restored.rules(for: .airPods, id: "airPods").filter(\.enabled).map(\.percent), [80, 100])
     }
 
+    func testCustomPercentagesSurviveReload() throws {
+        let (suite, defaults) = try makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = AppSettings(storage: defaults)
+        let custom = BatteryNotificationRule(direction: .above, percent: 87, enabled: true)
+        settings.setRule(custom, at: 1, device: .mouse, id: "accessory.test")
+
+        let restored = AppSettings(storage: defaults)
+        let rules = restored.rules(for: .mouse, id: "accessory.test")
+        XCTAssertEqual(rules[1].percent, 87)
+        XCTAssertEqual(rules[1].direction, .above)
+        XCTAssertTrue(rules[1].enabled)
+    }
+
+    func testDuplicateThresholdsAreNormalizedAndCannotStayActive() throws {
+        let (suite, defaults) = try makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let duplicate = BatteryNotificationRule(direction: .above, percent: 80, enabled: true)
+        defaults.set(try JSONEncoder().encode(["accessory.test": [duplicate, duplicate]]),
+                     forKey: "batteryNotificationRules")
+
+        let restored = AppSettings(storage: defaults)
+        let active = restored.rules(for: .mouse, id: "accessory.test")
+            .filter { $0.enabled && $0.direction == .above && $0.percent == 80 }
+        XCTAssertEqual(active.count, 1)
+
+        let moved = BatteryNotificationRule(direction: .above, percent: 100, enabled: true)
+        restored.setRule(moved, at: 0, device: .mouse, id: "accessory.test")
+        let afterMove = restored.rules(for: .mouse, id: "accessory.test")
+        XCTAssertEqual(afterMove.filter { $0.enabled && $0.direction == .above && $0.percent == 100 }.count, 1)
+    }
+
     func testAccessoryWithBluetoothAddressKeepsSettingsIdentityAfterRename() {
         let accessory = AccessoryBattery(name: "Mouse", level: 50, charging: false, bluetoothAddress: "AA-BB")
         XCTAssertEqual(accessory.settingsID, accessory.renamed("Other name").settingsID)

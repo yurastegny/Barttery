@@ -36,6 +36,7 @@ class DeviceBatteryMonitor: ObservableObject {
     private var logiReader:         LogitechReader?
     private var btHeadphonesReader: BTHeadphonesReader?
     private var refreshTimer:    Timer?
+    private var staleTimer:      Timer?
     private var retryTimer:      Timer?
 
     // Separate buckets merged into `accessories` for display.
@@ -65,6 +66,9 @@ class DeviceBatteryMonitor: ObservableObject {
         refreshTimer = Timer.scheduledTimer(withTimeInterval: 90, repeats: true) { [weak self] _ in
             self?.refresh()
         }
+        staleTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
+            self?.pruneStaleDevices()
+        }
         // Timers don't fire during sleep, so Logitech/BLE/BT accessories can sit stale
         // for as long as the Mac was asleep. Force an immediate re-poll on wake.
         NSWorkspace.shared.notificationCenter.addObserver(
@@ -83,7 +87,7 @@ class DeviceBatteryMonitor: ObservableObject {
         logiReader?.refresh()
         btHeadphonesReader?.readOnce()
         ideviceReader?.scanNow()
-        pruneStaleSyncTimes()
+        pruneStaleDevices()
     }
 
     func onPopupOpen() {
@@ -97,9 +101,16 @@ class DeviceBatteryMonitor: ObservableObject {
             ideviceReader?.forceReconnect()
         }
         refresh()
+        var attempts = 0
         retryTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
             guard let self else { return }
+            attempts += 1
             if syncTimes.values.contains(where: { $0 > openTime }) || phones.contains(where: { $0.updatedAt > openTime }) {
+                retryTimer?.invalidate()
+                retryTimer = nil
+            } else if attempts >= 12 {
+                // A Mac-only setup never produces a new device reading; do not poll
+                // every reader forever while the popup stays open.
                 retryTimer?.invalidate()
                 retryTimer = nil
             } else {
@@ -113,19 +124,42 @@ class DeviceBatteryMonitor: ObservableObject {
         retryTimer = nil
     }
 
-    /// Hide iPad and Watch rows whose last sync is older than the retention window
-    /// so the last reading stays visible as out of date for a while first.
-    private func pruneStaleSyncTimes() {
+    /// Hide every row whose last successful measurement is older than the
+    /// retention window. The menu does not keep showing stale devices.
+    private func pruneStaleDevices() {
         let timeout = DeviceRetention.timeout
         let now = Date()
+        let cutoff = now.addingTimeInterval(-timeout)
+        var changed = false
+        func fresh(_ item: AccessoryBattery) -> Bool {
+            guard let updatedAt = item.updatedAt else { return true }
+            return updatedAt >= cutoff
+        }
+
+        let freshApple = appleAccessories.filter(fresh)
+        if freshApple.count != appleAccessories.count { appleAccessories = freshApple; changed = true }
+        let freshBLE = bleAccessories.filter(fresh)
+        if freshBLE.count != bleAccessories.count { bleAccessories = freshBLE; changed = true }
+        let freshBT = btHeadphones.filter(fresh)
+        if freshBT.count != btHeadphones.count { btHeadphones = freshBT; changed = true }
+
+        if let t = syncTimes[BatteryDevice.airPods.rawValue], now.timeIntervalSince(t) > timeout {
+            airPodsBattery = nil
+            airPodsConnected = false
+            syncTimes.removeValue(forKey: BatteryDevice.airPods.rawValue)
+            changed = true
+        }
         if let t = syncTimes[BatteryDevice.pad.rawValue], now.timeIntervalSince(t) > timeout {
             padBattery = nil
             syncTimes.removeValue(forKey: BatteryDevice.pad.rawValue)
+            changed = true
         }
         if let t = syncTimes[BatteryDevice.watch.rawValue], now.timeIntervalSince(t) > timeout {
             watchBattery = nil
             syncTimes.removeValue(forKey: BatteryDevice.watch.rawValue)
+            changed = true
         }
+        if changed { mergeAccessories() }
     }
 
     // MARK: - Setup
@@ -210,10 +244,10 @@ class DeviceBatteryMonitor: ObservableObject {
         reader.onConnect = { [weak self] name in
             self?.airPodsName = name
         }
-        reader.onUpdate = { [weak self] battery in
+        reader.onUpdate = { [weak self, weak reader] battery in
             self?.airPodsBattery = battery
-            self?.airPodsConnected = reader.isConnected
-            if let name = reader.deviceName { self?.airPodsName = name }
+            self?.airPodsConnected = reader?.isConnected ?? false
+            if let name = reader?.deviceName { self?.airPodsName = name }
             if battery != nil {
                 self?.syncTimes[BatteryDevice.airPods.rawValue] = Date()
             }
@@ -338,11 +372,16 @@ class DeviceBatteryMonitor: ObservableObject {
     private func mergeAccessories() {
         logiAccessories = logiCache.current()
         let ownedNames = Set(phones.map(\.name) + [padName])
+        let cutoff = Date().addingTimeInterval(-DeviceRetention.timeout)
+        func usable(_ item: AccessoryBattery) -> Bool {
+            guard let updatedAt = item.updatedAt else { return true }
+            return updatedAt >= cutoff
+        }
         func model(_ item: AccessoryBattery) -> String? {
             item.logitechModel ?? bleLogiMapping[item.displayID] ?? LogitechReader.canonicalName(for: item.name)
         }
         let sources = [appleAccessories, bleAccessories, btHeadphones].map {
-            $0.filter { !ownedNames.contains($0.name) }
+            $0.filter { !ownedNames.contains($0.name) && usable($0) }
         }
         accessories = Self.mergeAccessoryReadings(preferred: logiAccessories, fallbacks: sources, model: model).map { item in
             let canonical = model(item) ?? item.name
@@ -394,7 +433,7 @@ private func cachedBattery(_ device: String) -> Int? {
 private func cachedAccessories() -> [AccessoryBattery] {
     let ud = UserDefaults.standard
     guard let t = ud.object(forKey: "accessories.lastSyncTime") as? Date,
-          Date().timeIntervalSince(t) < 1800,
+          Date().timeIntervalSince(t) < DeviceRetention.timeout,
           let cached = ud.array(forKey: "accessories.last") as? [[String: Any]]
     else { return [] }
 

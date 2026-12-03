@@ -10,7 +10,7 @@ class BTHeadphonesReader: NSObject {
     var onUpdate: (([AccessoryBattery]) -> Void)?
 
     private var connectNote: IOBluetoothUserNotification?
-    private var disconnectNotes: [IOBluetoothUserNotification] = []
+    private var disconnectNotes: [String: IOBluetoothUserNotification] = [:]
     private var timer: Timer?
     private let logger = Logger(subsystem: "me.yura.barttery", category: "BluetoothBattery")
     private var lastDiagnostic: String?
@@ -155,12 +155,18 @@ class BTHeadphonesReader: NSObject {
 
     @objc private func deviceConnected(_ note: IOBluetoothUserNotification, device: IOBluetoothDevice) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.read() }
+        let key = AccessoryReader.normalizedAddress(device.addressString) ?? device.name ?? "unknown"
+        // Reconnects used to append a fresh notification every time, leaving old
+        // ones registered forever (and firing duplicate reads).
+        disconnectNotes[key]?.unregister()
         if let n = device.register(forDisconnectNotification: self, selector: #selector(deviceDisconnected(_:device:))) {
-            disconnectNotes.append(n)
+            disconnectNotes[key] = n
         }
     }
 
     @objc private func deviceDisconnected(_ note: IOBluetoothUserNotification, device: IOBluetoothDevice) {
+        let key = AccessoryReader.normalizedAddress(device.addressString) ?? device.name ?? "unknown"
+        disconnectNotes.removeValue(forKey: key)
         read()
     }
 }

@@ -47,6 +47,7 @@ class AppSettings: ObservableObject {
     init(storage: UserDefaults = .standard) {
         self.storage = storage
         launchAtLogin = SMAppService.mainApp.status == .enabled
+        var rulesChanged = false
 
         if let data = storage.data(forKey: "batteryCategoryThresholds") ?? storage.data(forKey: "notificationThresholds"),
            let decoded = try? JSONDecoder().decode([String: [Int]].self, from: data) {
@@ -71,16 +72,48 @@ class AppSettings: ObservableObject {
         }.store(in: &bag)
 
         hiddenDeviceIDs = Set(storage.stringArray(forKey: "hiddenDeviceIDs") ?? [])
-        if let data = storage.data(forKey: "batteryNotificationRules"),
-           let rules = try? JSONDecoder().decode([String: [BatteryNotificationRule]].self, from: data) {
-            notificationRules = rules.mapValues { entries in
-                entries.map { rule in
-                    var validated = rule
-                    validated.percent = min(100, max(1, rule.percent))
-                    return validated
-                }
+        if let data = storage.data(forKey: "batteryNotificationRules") {
+            do {
+                let rules = try JSONDecoder().decode([String: [BatteryNotificationRule]].self, from: data)
+                let normalized = rules.mapValues { Self.normalizedRules($0) }
+                notificationRules = normalized
+                rulesChanged = normalized != rules
+            } catch {
+                NSLog("Cannot decode battery notification rules: \(error.localizedDescription)")
             }
         }
+
+        // The SwiftPM/DMG development build used com.yura.barttery before the
+        // identifiers were unified. Import those settings once so custom
+        // notification points survive switching or reinstalling builds.
+        if storage === UserDefaults.standard,
+           storage.data(forKey: "batteryNotificationRules") == nil,
+           let legacy = UserDefaults(suiteName: "com.yura.barttery") {
+            let legacyRules = legacy.data(forKey: "batteryNotificationRules")
+            let legacyThresholdsData = legacy.data(forKey: "batteryCategoryThresholds")
+                ?? legacy.data(forKey: "notificationThresholds")
+            let legacyHidden = legacy.stringArray(forKey: "hiddenDeviceIDs")
+            if legacyRules != nil || legacyThresholdsData != nil || legacyHidden != nil {
+                if let legacyRules { storage.set(legacyRules, forKey: "batteryNotificationRules") }
+                if let legacyThresholdsData { storage.set(legacyThresholdsData, forKey: "batteryCategoryThresholds") }
+                if let legacyHidden { storage.set(legacyHidden, forKey: "hiddenDeviceIDs") }
+                for key in legacy.dictionaryRepresentation().keys
+                    where key.hasPrefix("nm.") && key.hasSuffix(".level") {
+                    if let value = legacy.object(forKey: key) { storage.set(value, forKey: key) }
+                }
+                if let legacyRules,
+                   let decoded = try? JSONDecoder().decode([String: [BatteryNotificationRule]].self, from: legacyRules) {
+                    notificationRules = decoded.mapValues { Self.normalizedRules($0) }
+                    rulesChanged = true
+                }
+                if let legacyThresholdsData,
+                   let decoded = try? JSONDecoder().decode([String: [Int]].self, from: legacyThresholdsData) {
+                    legacyThresholds = decoded.mapValues { Set($0) }
+                }
+                hiddenDeviceIDs = Set(legacyHidden ?? [])
+            }
+        }
+        if rulesChanged { persistRules() }
     }
 
     func migrateDeviceSettings(from oldID: String, to id: String) {
@@ -129,6 +162,35 @@ class AppSettings: ObservableObject {
         return Array(saved.prefix(defaults.count)) + defaults.dropFirst(saved.count)
     }
 
+    /// Keep one active rule per direction/percent. Older builds could persist
+    /// duplicate points, which made one of the user's custom thresholds look lost.
+    private static func normalizedRules(_ entries: [BatteryNotificationRule]) -> [BatteryNotificationRule] {
+        var result = entries.map { rule in
+            var validated = rule
+            validated.percent = min(100, max(1, rule.percent))
+            return validated
+        }
+        var firstIndex: [String: Int] = [:]
+        for index in result.indices {
+            let key = "\(result[index].direction.rawValue)-\(result[index].percent)"
+            guard let previous = firstIndex[key] else {
+                firstIndex[key] = index
+                continue
+            }
+            if result[previous].enabled && !result[index].enabled {
+                // keep the enabled one
+            } else if !result[previous].enabled && result[index].enabled {
+                result[previous].enabled = false
+                result[previous].muted = nil
+                firstIndex[key] = index
+            } else {
+                result[index].enabled = false
+                result[index].muted = nil
+            }
+        }
+        return result
+    }
+
     func setRule(_ rule: BatteryNotificationRule, at index: Int, device: BatteryDevice, id: String) {
         var rules = rules(for: device, id: id)
         guard (1...100).contains(rule.percent), rules.indices.contains(index), rules[index] != rule,
@@ -142,6 +204,15 @@ class AppSettings: ObservableObject {
             notificationRules[id] = [rule] + saved
         } else {
             rules[index] = rule
+            if rule.enabled {
+                // Moving a threshold onto an existing point must not leave two
+                // active rules with the same direction and percentage.
+                for other in rules.indices where other != index &&
+                    rules[other].direction == rule.direction && rules[other].percent == rule.percent {
+                    rules[other].enabled = false
+                    rules[other].muted = nil
+                }
+            }
             notificationRules[id] = rules
         }
         persistRules()

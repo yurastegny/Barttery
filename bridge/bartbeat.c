@@ -15,6 +15,7 @@
 #include <unistd.h>
 #include <pthread.h>
 #include <signal.h>
+#include <stdatomic.h>
 
 #include <libimobiledevice/libimobiledevice.h>
 #include <libimobiledevice/lockdown.h>
@@ -54,11 +55,49 @@ static void dbg(const char *fmt, ...) {
 
 static void jstr(char *dst, size_t cap, const char *src) {
     size_t j = 0;
-    for (size_t i = 0; src && src[i] && j + 3 < cap; i++) {
-        if (src[i] == '"' || src[i] == '\\') dst[j++] = '\\';
-        dst[j++] = src[i];
+    for (size_t i = 0; src && src[i] && j + 7 < cap; i++) {
+        unsigned char c = (unsigned char)src[i];
+        if (c == '"' || c == '\\') { dst[j++] = '\\'; dst[j++] = (char)c; }
+        else if (c < 0x20)         j += (size_t)snprintf(dst + j, cap - j, "\\u%04x", c);
+        else                       dst[j++] = (char)c;
     }
     dst[j] = '\0';
+}
+
+/* ── worker lifetime ─────────────────────────────────────────────────────── */
+
+/* One per active device. The slot table only points at it; the worker and its
+ * helper threads own references, so a watchdog can retire and reuse a slot
+ * without freeing memory another thread may still be using. */
+typedef struct Worker {
+    char               udid[256];
+    enum idevice_options lookup;
+    volatile int       alive;
+    volatile int       retired;      /* watchdog aborted this worker */
+    volatile int       network_seen;
+    volatile time_t    lastOk;
+    time_t             startTime;
+    atomic_int         refs;
+} Worker;
+
+static Worker *worker_new(const char *udid, enum idevice_options lookup) {
+    Worker *w = calloc(1, sizeof *w);
+    if (!w) return NULL;
+    strncpy(w->udid, udid, sizeof w->udid - 1);
+    w->lookup = lookup;
+    w->alive = 1;
+    w->network_seen = (lookup == IDEVICE_LOOKUP_NETWORK);
+    w->startTime = time(NULL);
+    atomic_init(&w->refs, 1);   /* reference owned by the device thread */
+    return w;
+}
+
+static void worker_retain(Worker *w) {
+    if (w) atomic_fetch_add(&w->refs, 1);
+}
+
+static void worker_release(Worker *w) {
+    if (w && atomic_fetch_sub(&w->refs, 1) == 1) free(w);
 }
 
 /* ── lockdownd string helper ─────────────────────────────────────────────── */
@@ -267,12 +306,16 @@ static void query_watch(idevice_t device) {
 
 /* ── heartbeat manager — self-restarting, independent of battery poll ──────── */
 
-typedef struct { idevice_t device; volatile int *alive; } HBManagerArg;
-
-static void hb_run_once(idevice_t device, volatile int *alive) {
+static void hb_run_once(const char *udid, enum idevice_options lookup, volatile int *alive) {
+    idevice_t device = NULL;
+    if (idevice_new_with_options(&device, udid, lookup) != IDEVICE_E_SUCCESS) {
+        dbg("heartbeat: cannot connect to %s", udid);
+        return;
+    }
     lockdownd_client_t ld_hb = NULL;
     if (lockdownd_client_new_with_handshake(device, &ld_hb, "bartbeat-hb") != LOCKDOWN_E_SUCCESS) {
         dbg("heartbeat lockdown handshake failed");
+        idevice_free(device);
         return;
     }
     lockdownd_service_descriptor_t hb_svc = NULL;
@@ -287,6 +330,7 @@ static void hb_run_once(idevice_t device, volatile int *alive) {
     if (!hb) {
         dbg("heartbeat_client_new failed");
         lockdownd_client_free(ld_hb);
+        idevice_free(device);
         return;
     }
 
@@ -306,34 +350,25 @@ static void hb_run_once(idevice_t device, volatile int *alive) {
     plist_free(polo);
     heartbeat_client_free(hb);
     lockdownd_client_free(ld_hb);
+    idevice_free(device);
 }
 
 static void *hb_manager_run(void *p) {
-    HBManagerArg *a = p;
-    while (*a->alive) {
-        hb_run_once(a->device, a->alive);
+    Worker *w = p;
+    while (w->alive) {
+        hb_run_once(w->udid, w->lookup, &w->alive);
         /* brief pause before retry so we don't hammer lockdownd */
-        for (int i = 0; i < 5 && *a->alive; i++) sleep(1);
+        for (int i = 0; i < 5 && w->alive; i++) sleep(1);
     }
-    free(a);
+    worker_release(w);
     return NULL;
 }
 
 /* ── device slots ────────────────────────────────────────────────────────── */
 
 typedef struct {
-    char             udid[256];
-    enum idevice_options lookup; /* transport used by this worker */
-    volatile int     network_seen; /* Wi-Fi endpoint is available */
-    volatile int     alive;
+    Worker          *worker;
     volatile int     in_use;
-    volatile time_t  startTime;  /* unix time when thread was created */
-    volatile time_t  lastOk;     /* unix time of last successful battery read */
-    pthread_t        thread;
-    pthread_t        hb_thread;
-    volatile int     hb_started;
-    pthread_t        watch_thread;
-    volatile int     watch_started;
 } Dev;
 
 static Dev              devs[MAX_DEVS];
@@ -344,26 +379,30 @@ static void connect_udid(const char *udid, enum idevice_options lookup);
 
 /* ── Watch query thread — runs independently of the battery poll loop ────── */
 
-typedef struct { idevice_t device; volatile int *alive; } WatchRunArg;
-
 static void *watch_run(void *p) {
-    WatchRunArg *a = p;
+    Worker *w = p;
     /* stagger first query so battery session is established first */
-    for (int i = 0; i < POLL_S && *a->alive; i++) sleep(1);
-    while (*a->alive) {
-        query_watch(a->device);
-        for (int i = 0; i < POLL_S && *a->alive; i++) sleep(1);
+    for (int i = 0; i < POLL_S && w->alive; i++) sleep(1);
+    while (w->alive) {
+        /* The worker owns its own device handle; the parent may free its handle
+         * as soon as the device disappears. */
+        idevice_t device = NULL;
+        if (idevice_new_with_options(&device, w->udid, w->lookup) == IDEVICE_E_SUCCESS) {
+            query_watch(device);
+            idevice_free(device);
+        }
+        for (int i = 0; i < POLL_S && w->alive; i++) sleep(1);
     }
-    free(a);
+    worker_release(w);
     return NULL;
 }
 
 /* ── device thread ───────────────────────────────────────────────────────── */
 
 static void *dev_run(void *p) {
-    Dev *dev = p;
+    Worker *w = p;
     char buf[1024], su[256], sn[512];
-    jstr(su, sizeof su, dev->udid);
+    jstr(su, sizeof su, w->udid);
     sn[0] = '\0';
 
     idevice_t           device = NULL;
@@ -372,7 +411,7 @@ static void *dev_run(void *p) {
 
     dbg("connecting to %s", su);
 
-    idevice_error_t ierr = idevice_new_with_options(&device, dev->udid, dev->lookup);
+    idevice_error_t ierr = idevice_new_with_options(&device, w->udid, w->lookup);
     if (ierr != IDEVICE_E_SUCCESS) {
         dbg("idevice_new error %d for %s", (int)ierr, su);
         goto out;
@@ -399,25 +438,22 @@ static void *dev_run(void *p) {
         dbg("device: %s (%s)", sn, type);
     }
 
-    /* heartbeat manager — self-restarting thread, independent of battery poll.
-     * Stored in dev->hb_thread so it can be cancelled when dev_run exits. */
+    /* Heartbeat and Watch workers get their own idevice_t handles and share the
+     * worker's refcount. They never touch this thread's device handle, so it can
+     * be freed as soon as the update loop ends. */
     {
-        HBManagerArg *a = malloc(sizeof *a);
-        a->device = device;  a->alive = &dev->alive;
-        pthread_create(&dev->hb_thread, NULL, hb_manager_run, a);
-        pthread_detach(dev->hb_thread);
-        dev->hb_started = 1;
+        worker_retain(w);
+        pthread_t t;
+        if (pthread_create(&t, NULL, hb_manager_run, w) == 0) pthread_detach(t);
+        else worker_release(w);
     }
 
-    /* Watch query thread — only for iPhones (Watch pairs to phone, not iPad).
-     * Shares the existing idevice_t so no second connection is opened.
-     * Uses its own lockdownd session so ld_bat is never touched by cp_open. */
+    /* Watch query thread — only for iPhones (Watch pairs to phone, not iPad). */
     if (strcmp(type, "phone") == 0) {
-        WatchRunArg *a = malloc(sizeof *a);
-        a->device = device;  a->alive = &dev->alive;
-        pthread_create(&dev->watch_thread, NULL, watch_run, a);
-        pthread_detach(dev->watch_thread);
-        dev->watch_started = 1;
+        worker_retain(w);
+        pthread_t t;
+        if (pthread_create(&t, NULL, watch_run, w) == 0) pthread_detach(t);
+        else worker_release(w);
     }
 
     /* initial battery read */
@@ -441,14 +477,14 @@ static void *dev_run(void *p) {
 
     /* battery poll loop — reuse ld_bat; reconnect after 3 consecutive failures */
     int fails = 0;
-    for (int i = 0; i < POLL_S && dev->alive; i++) sleep(1);
+    for (int i = 0; i < POLL_S && w->alive; i++) sleep(1);
 
-    while (dev->alive) {
+    while (w->alive) {
         int chg = 0;
         int lvl = get_battery(ld_bat, &chg);
         if (lvl >= 0) {
             fails = 0;
-            dev->lastOk = time(NULL);
+            w->lastOk = time(NULL);
             snprintf(buf, sizeof buf,
                 "{\"type\":\"%s\",\"udid\":\"%s\",\"name\":\"%s\",\"level\":%d,\"charging\":%s}",
                 type, su, sn, lvl, chg ? "true" : "false");
@@ -457,20 +493,11 @@ static void *dev_run(void *p) {
             dbg("battery fail %d/3", ++fails);
             if (fails >= 3) break;   /* force reconnect */
         }
-        for (int i = 0; i < POLL_S && dev->alive; i++) sleep(1);
+        for (int i = 0; i < POLL_S && w->alive; i++) sleep(1);
     }
 
 out:
-    /* Cancel watch and heartbeat threads before freeing device. */
-    dev->alive = 0;
-    if (dev->watch_started) {
-        pthread_cancel(dev->watch_thread);
-        dev->watch_started = 0;
-    }
-    if (dev->hb_started) {
-        pthread_cancel(dev->hb_thread);
-        dev->hb_started = 0;
-    }
+    w->alive = 0;
     if (ld_bat) lockdownd_client_free(ld_bat);
     if (device)  idevice_free(device);
 
@@ -478,15 +505,24 @@ out:
     emit(buf);
 
     /* A device can be advertised by usbmuxd twice (USB and Wi-Fi) with the
-     * same UDID.  If the USB cable goes away, immediately create a network
+     * same UDID. If the USB cable goes away, immediately create a network
      * worker instead of waiting for another add event that may never arrive. */
-    int reconnect_network = dev->network_seen;
-    char reconnect_udid[sizeof dev->udid];
-    memcpy(reconnect_udid, dev->udid, sizeof reconnect_udid);
+    int reconnect_network = 0;
+    char reconnect_udid[sizeof w->udid];
     pthread_mutex_lock(&devs_lock);
-    dev->in_use = 0;
+    for (int i = 0; i < MAX_DEVS; i++) {
+        if (devs[i].in_use && devs[i].worker == w) {
+            devs[i].in_use = 0;
+            devs[i].worker = NULL;
+            break;
+        }
+    }
+    reconnect_network = w->network_seen && !w->retired && !g_stop;
+    memcpy(reconnect_udid, w->udid, sizeof reconnect_udid);
     pthread_mutex_unlock(&devs_lock);
-    if (reconnect_network && !g_stop)
+
+    worker_release(w);   /* helper threads keep their own references */
+    if (reconnect_network)
         connect_udid(reconnect_udid, IDEVICE_LOOKUP_NETWORK);
     return NULL;
 }
@@ -497,22 +533,27 @@ static void connect_udid(const char *udid, enum idevice_options lookup) {
     pthread_mutex_lock(&devs_lock);
     /* Keep note of the network endpoint even while USB owns the worker. */
     for (int i = 0; i < MAX_DEVS; i++) {
-        if (devs[i].in_use && strcmp(devs[i].udid, udid) == 0) {
-            if (lookup == IDEVICE_LOOKUP_NETWORK) devs[i].network_seen = 1;
+        Worker *w = devs[i].in_use ? devs[i].worker : NULL;
+        if (w && strcmp(w->udid, udid) == 0) {
+            if (lookup == IDEVICE_LOOKUP_NETWORK) w->network_seen = 1;
             goto done;
         }
     }
     /* find a free slot */
     for (int i = 0; i < MAX_DEVS; i++) {
         if (!devs[i].in_use) {
-            memset(&devs[i], 0, sizeof devs[i]);
-            strncpy(devs[i].udid, udid, sizeof(devs[i].udid) - 1);
-            devs[i].lookup = lookup;
-            devs[i].network_seen = (lookup == IDEVICE_LOOKUP_NETWORK);
-            devs[i].alive     = devs[i].in_use = 1;
-            devs[i].startTime = time(NULL);
-            pthread_create(&devs[i].thread, NULL, dev_run, &devs[i]);
-            pthread_detach(devs[i].thread);
+            Worker *w = worker_new(udid, lookup);
+            if (!w) break;
+            devs[i].worker = w;
+            devs[i].in_use = 1;
+            pthread_t t;
+            if (pthread_create(&t, NULL, dev_run, w) == 0) {
+                pthread_detach(t);
+            } else {
+                devs[i].worker = NULL;
+                devs[i].in_use = 0;
+                worker_release(w);
+            }
             break;
         }
     }
@@ -531,15 +572,16 @@ static void on_ev(const usbmuxd_event_t *ev, void *ud) {
     } else if (ev->event == UE_DEVICE_REMOVE) {
         pthread_mutex_lock(&devs_lock);
         for (int i = 0; i < MAX_DEVS; i++) {
-            if (!devs[i].in_use || strcmp(devs[i].udid, ev->device.udid) != 0) continue;
+            Worker *w = devs[i].in_use ? devs[i].worker : NULL;
+            if (!w || strcmp(w->udid, ev->device.udid) != 0) continue;
             if (ev->device.conn_type == CONNECTION_TYPE_NETWORK)
-                devs[i].network_seen = 0;
+                w->network_seen = 0;
             /* Only stop a worker when the transport it actually uses vanished. */
             if ((ev->device.conn_type == CONNECTION_TYPE_USB &&
-                 devs[i].lookup == IDEVICE_LOOKUP_USBMUX) ||
+                 w->lookup == IDEVICE_LOOKUP_USBMUX) ||
                 (ev->device.conn_type == CONNECTION_TYPE_NETWORK &&
-                 devs[i].lookup == IDEVICE_LOOKUP_NETWORK))
-                devs[i].alive = 0;
+                 w->lookup == IDEVICE_LOOKUP_NETWORK))
+                w->alive = 0;
             break;
         }
         pthread_mutex_unlock(&devs_lock);
@@ -554,27 +596,22 @@ static void *scan_run(void *p) {
         for (int i = 0; i < POLL_S && !g_stop; i++) sleep(1);
         if (g_stop) break;
 
-        /* watchdog: cancel threads stuck >2 min.
-         * Use lastOk if battery was ever read, otherwise fall back to startTime
-         * (catches threads stuck in initial lockdownd handshake). */
+        /* Watchdog: retire a worker that has not produced a reading for >2 min.
+         * The worker and its helper threads keep the memory alive through their
+         * refcount; the slot may be reused immediately. Never pthread_cancel a
+         * thread that may hold out_lock or libimobiledevice state. */
         time_t now = time(NULL);
         pthread_mutex_lock(&devs_lock);
         for (int i = 0; i < MAX_DEVS; i++) {
-            if (!devs[i].in_use) continue;
-            time_t ref = devs[i].lastOk > 0 ? devs[i].lastOk : devs[i].startTime;
+            Worker *w = devs[i].in_use ? devs[i].worker : NULL;
+            if (!w) continue;
+            time_t ref = w->lastOk > 0 ? w->lastOk : w->startTime;
             if (ref == 0 || now - ref <= 120) continue;
-            dbg("watchdog: cancelling stuck thread for %s (%lds, lastOk=%d)",
-                devs[i].udid, (long)(now - ref), devs[i].lastOk > 0);
-            devs[i].alive = 0;
-            if (devs[i].watch_started) {
-                pthread_cancel(devs[i].watch_thread);
-                devs[i].watch_started = 0;
-            }
-            if (devs[i].hb_started) {
-                pthread_cancel(devs[i].hb_thread);
-                devs[i].hb_started = 0;
-            }
-            pthread_cancel(devs[i].thread);
+            dbg("watchdog: retiring stuck worker for %s (%lds, lastOk=%d)",
+                w->udid, (long)(now - ref), w->lastOk > 0);
+            w->retired = 1;
+            w->alive = 0;
+            devs[i].worker = NULL;
             devs[i].in_use = 0;
         }
         pthread_mutex_unlock(&devs_lock);
@@ -624,7 +661,10 @@ int main(void) {
 
     g_stop = 1;
     pthread_mutex_lock(&devs_lock);
-    for (int i = 0; i < MAX_DEVS; i++) devs[i].alive = 0;
+    for (int i = 0; i < MAX_DEVS; i++) {
+        Worker *w = devs[i].in_use ? devs[i].worker : NULL;
+        if (w) w->alive = 0;
+    }
     pthread_mutex_unlock(&devs_lock);
 
     usbmuxd_events_unsubscribe(ctx);

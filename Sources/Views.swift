@@ -329,7 +329,6 @@ struct DeviceRow: View {
     var updatedAt: Date? = nil
     var showsUpdateAge = false
     var levelText: String? = nil
-    var showsStaleNotice = false
 
     @ObservedObject private var settings = AppSettings.shared
     @State private var expanded = false
@@ -370,13 +369,6 @@ struct DeviceRow: View {
                             BatteryBar(level: battery).frame(height: 1)
                         } else {
                             Capsule().fill(Color.secondary.opacity(0.2)).frame(height: 1)
-                        }
-                        if showsStaleNotice, let updatedAt {
-                            TimelineView(.periodic(from: .now, by: 60)) { context in
-                                if context.date.timeIntervalSince(updatedAt) >= WidgetBatterySnapshot.staleInterval {
-                                    Text("Last known charge").font(.caption).foregroundStyle(.secondary)
-                                }
-                            }
                         }
                     }
                 }
@@ -460,7 +452,7 @@ struct AirPodsRow: View {
             DeviceRow(icon: isPro ? "airpodspro" : "airpods", name: name, battery: barLevel,
                       state: battery.leftCharging || battery.rightCharging ? .charging : .discharging,
                       device: .airPods, editing: editing, updatedAt: updatedAt,
-                      levelText: podsLevelText, showsStaleNotice: true)
+                      levelText: podsLevelText)
         }
         if let caseLevel = battery.case {
             DeviceRow(icon: isPro ? "airpodspro.chargingcase.wireless" : "airpods.chargingcase",
@@ -581,7 +573,7 @@ private struct ThresholdEditor: View {
     let focusChanged: (Bool) -> Void
     let update: (BatteryNotificationRule) -> Void
     @State private var percentText = ""
-    @FocusState private var editingPercent: Bool
+    @State private var editingPercent = false
 
     private var mode: Mode {
         guard rule.enabled else { return .none }
@@ -625,42 +617,136 @@ private struct ThresholdEditor: View {
                         Text(rule.direction.symbol)
                             .accessibilityHidden(true)
                     }
-                    TextField("Percentage for notification \(index + 1)", text: Binding(
-                        get: { percentText },
-                        set: { text in
-                            if text.isEmpty {
-                                percentText = ""
-                            } else if text.allSatisfy({ $0.isASCII && $0.isNumber }),
-                                      let percent = Int(text), (1...100).contains(percent) {
-                                percentText = String(percent)
-                                var updated = rule
-                                updated.percent = percent
-                                update(updated)
+                    PercentTextField(
+                        text: Binding(
+                            get: { percentText },
+                            set: { text in
+                                if text.isEmpty {
+                                    percentText = ""
+                                } else if text.allSatisfy({ $0.isASCII && $0.isNumber }),
+                                          let percent = Int(text), (1...100).contains(percent) {
+                                    percentText = String(percent)
+                                    var updated = rule
+                                    updated.percent = percent
+                                    update(updated)
+                                }
                             }
-                        }
-                    ))
-                    .labelsHidden()
-                    .multilineTextAlignment(.trailing)
-                    .textFieldStyle(.plain)
+                        ),
+                        isFocused: $editingPercent,
+                        label: "Percentage for notification \(index + 1)"
+                    )
                     .frame(minWidth: 24)
-                    .focused($editingPercent)
-                    .onChange(of: editingPercent) { focused in
-                        if !focused { percentText = String(rule.percent) }
-                        focusChanged(focused)
-                    }
-                    .onSubmit { editingPercent = false }
+                    .frame(height: 18)
                     Text("%").accessibilityHidden(true)
                 }
                 .font(.system(size: 15))
+                .foregroundColor(.black)
                 .padding(.horizontal, 5)
                 .padding(.vertical, 3)
-                .background(RoundedRectangle(cornerRadius: 5).strokeBorder(Color.secondary.opacity(0.5)))
+                .background(RoundedRectangle(cornerRadius: 5)
+                    .strokeBorder(editingPercent ? Color.accentColor : Color.secondary.opacity(0.5)))
                 .onAppear { percentText = String(rule.percent) }
             }
         }
         .controlSize(.small)
         .frame(width: lowBatteryOnly ? 70 : nil)
         .frame(maxWidth: lowBatteryOnly ? nil : .infinity)
+        .onChange(of: rule) { newRule in
+            // The ForEach identifies editors by array index; after a re-sort an
+            // editor can represent a different rule. Keep the text in sync with
+            // the rule it is actually editing.
+            if !editingPercent { percentText = String(newRule.percent) }
+        }
+        .onChange(of: editingPercent) { focused in
+            if !focused { percentText = String(rule.percent) }
+            focusChanged(focused)
+        }
+    }
+}
+
+private struct PercentTextField: NSViewRepresentable {
+    @Binding var text: String
+    @Binding var isFocused: Bool
+    let label: String
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeNSView(context: Context) -> NSTextField {
+        let field = NSTextField(string: text)
+        field.isEditable = true
+        field.isSelectable = true
+        field.isBordered = false
+        field.isBezeled = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.font = .systemFont(ofSize: 15)
+        field.textColor = .black
+        field.alignment = .right
+        field.usesSingleLineMode = true
+        field.cell?.lineBreakMode = .byClipping
+        field.cell?.isScrollable = true
+        field.setAccessibilityLabel(label)
+        field.delegate = context.coordinator
+        field.target = context.coordinator
+        field.action = #selector(Coordinator.commit(_:))
+        return field
+    }
+
+    func updateNSView(_ field: NSTextField, context: Context) {
+        context.coordinator.parent = self
+        if !context.coordinator.isEditing, field.stringValue != text {
+            field.stringValue = text
+        }
+        if isFocused {
+            if field.window != nil, field.currentEditor() == nil {
+                DispatchQueue.main.async {
+                    if field.window != nil, field.currentEditor() == nil {
+                        field.window?.makeFirstResponder(field)
+                    }
+                }
+            }
+        } else if field.currentEditor() != nil {
+            field.window?.makeFirstResponder(nil)
+        }
+    }
+
+    final class Coordinator: NSObject, NSTextFieldDelegate {
+        var parent: PercentTextField
+        var isEditing = false
+
+        init(_ parent: PercentTextField) {
+            self.parent = parent
+        }
+
+        @objc func commit(_ sender: NSTextField) {
+            parent.isFocused = false
+        }
+
+        func controlTextDidBeginEditing(_ obj: Notification) {
+            isEditing = true
+            parent.isFocused = true
+        }
+
+        func controlTextDidChange(_ obj: Notification) {
+            guard let field = obj.object as? NSTextField else { return }
+            let candidate = field.stringValue
+            parent.text = candidate
+            // The binding rejects invalid values and normalizes leading zeroes.
+            if field.stringValue != parent.text {
+                field.stringValue = parent.text
+                if let editor = field.currentEditor() {
+                    editor.selectedRange = NSRange(location: (parent.text as NSString).length, length: 0)
+                }
+            }
+        }
+
+        func controlTextDidEndEditing(_ obj: Notification) {
+            isEditing = false
+            parent.isFocused = false
+            guard let field = obj.object as? NSTextField else { return }
+            parent.text = field.stringValue
+            if field.stringValue != parent.text { field.stringValue = parent.text }
+        }
     }
 }
 

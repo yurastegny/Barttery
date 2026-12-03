@@ -1,8 +1,8 @@
 import Foundation
 
 /// How long a device's last successful reading stays available after the device
-/// stops reporting. During this window the UI shows the value as out of date;
-/// afterwards iPhone, iPad, and Watch entries are dropped from automatic lists.
+/// stops reporting. After this window the row is hidden from the menu and from
+/// automatic widget lists.
 enum DeviceRetention {
-    static let timeout: TimeInterval = 60 * 60
+    static let timeout: TimeInterval = 30 * 60
 }

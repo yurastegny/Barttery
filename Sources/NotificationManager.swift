@@ -36,8 +36,16 @@ class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
 
     private var readings: [String: Reading] = [:]
 
+    /// UNUserNotificationCenter traps when no application bundle is present
+    /// (for example in the SwiftPM test runner).
+    private static var isTestEnvironment: Bool {
+        NSClassFromString("XCTestCase") != nil
+            || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+    }
+
     private override init() {
         super.init()
+        guard !Self.isTestEnvironment else { return }
         UNUserNotificationCenter.current().delegate = self
         let defaults = UserDefaults.standard
         for key in defaults.dictionaryRepresentation().keys where key.hasPrefix("nm.") && key.hasSuffix(".notified") {
@@ -66,6 +74,7 @@ class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     }
 
     func requestPermission() {
+        guard !Self.isTestEnvironment else { return }
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
     }
 

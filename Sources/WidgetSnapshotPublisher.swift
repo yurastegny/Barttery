@@ -129,7 +129,8 @@ extension DeviceBatteryMonitor {
             let level = [pods.left, pods.right].compactMap { $0 }.min()
             let updatedAt = syncTimes[BatteryDevice.airPods.rawValue] ?? .distantPast
             append("airpods", airPodsName, "airpods", level,
-                   pods.leftCharging || pods.rightCharging, updatedAt: updatedAt)
+                   pods.leftCharging || pods.rightCharging, updatedAt: updatedAt,
+                   settingsID: BatteryDevice.airPods.rawValue)
             append("airpods.case", "\(airPodsName) Case", "airpods.chargingcase", pods.case,
                    pods.caseCharging, updatedAt: updatedAt, settingsID: BatteryDevice.airPodsCase.rawValue)
         }

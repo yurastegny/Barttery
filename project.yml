@@ -46,6 +46,10 @@ targets:
         NSSupportsAutomaticTermination: false
         NSBluetoothAlwaysUsageDescription: Used to display Bluetooth device battery levels
         NSInputMonitoringUsageDescription: Used to query Logitech battery level and charging state via HID++. You can deny this — the app will still show battery level via Bluetooth.
+        NSLocalNetworkUsageDescription: Used to read iPhone, iPad, and Apple Watch battery levels over Wi-Fi.
+        NSBonjourServices:
+          - _apple-mobdev2._tcp
+          - _remotepairing._tcp
         BartteryWidgetsEnabled: true
         BartterySparkleEnabled: true
         SUFeedURL: https://raw.githubusercontent.com/yurastegny/barttery/main/appcast.xml

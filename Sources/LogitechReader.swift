@@ -21,6 +21,8 @@ class LogitechReader {
     private var timer: Timer?
     private var lastKnownLevels: [String: Int] = [:]
     private var isReading = false
+    private var readStartedAt: Date?
+    private var readGeneration = 0
 
     static let supportedPIDs: [Int: String] = [
         // MX Master
@@ -107,7 +109,18 @@ class LogitechReader {
     }
 
     private func readDevices() {
-        guard !isReading else { return }
+        if isReading {
+            // HID++ I/O can block behind another exclusive holder. Recover the
+            // polling loop instead of leaving Logitech support disabled forever.
+            if let started = readStartedAt, Date().timeIntervalSince(started) > 30 {
+                Self.logger.error("HID++ read has been stuck for over 30 s; restarting the poll")
+                readGeneration += 1
+                isReading = false
+                readStartedAt = nil
+            } else {
+                return
+            }
+        }
         let accessGranted = IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) == kIOHIDAccessTypeGranted
         if lastAccessGranted != accessGranted {
             Self.logger.notice("HID battery access granted: \(accessGranted, privacy: .public)")
@@ -120,14 +133,24 @@ class LogitechReader {
             return
         }
         isReading = true
+        readStartedAt = Date()
+        readGeneration += 1
+        let generation = readGeneration
         HIDPPEngine.readAll(
             supported: Self.supportedPIDs,
             lastKnownLevels: lastKnownLevels,
-            onDevicesFound: { [weak self] names in self?.onDevicesFound?(names) },
-            onChargingUpdate: { [weak self] readings in self?.onChargingUpdate?(readings) },
+            onDevicesFound: { [weak self] names in
+                guard let self, self.readGeneration == generation else { return }
+                self.onDevicesFound?(names)
+            },
+            onChargingUpdate: { [weak self] readings in
+                guard let self, self.readGeneration == generation else { return }
+                self.onChargingUpdate?(readings)
+            },
             completion: { [weak self] items in
-                guard let self else { return }
+                guard let self, self.readGeneration == generation else { return }
                 self.isReading = false
+                self.readStartedAt = nil
                 for item in items {
                     self.lastKnownLevels[item.name] = item.level
                 }

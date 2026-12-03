@@ -18,6 +18,12 @@ struct PhoneBattery: Codable, Identifiable {
     let updatedAt: Date
 }
 
+private struct LocalDevice {
+    let udid: String
+    let name: String
+    let isPad: Bool
+}
+
 // Reads iPhone/iPad battery via bartbeat (legacy libimobiledevice transport)
 // plus mobilebeat (Apple CoreDevice/RemotePairing transport), and Apple Watch
 // battery via bartbeat/comptest when the paired iPhone transport supports it.
@@ -40,16 +46,23 @@ class IDeviceReader: NSObject {
     private var lastPadSuccess:   Date?
     private var lastWatchSuccess: Date?
     private var phoneUDID: String?
+    private var watchPhoneUDID: String?
     private var lastBartbeatOutput: Date?
     private var lastBartbeatRestart: Date?
-    private var watchChargingState = WatchChargingState(
-        observation: WatchChargingObservation.cached(), lastReading: WatchBattery.cached()
-    )
+    private var bartbeatRelaunchDelay: TimeInterval = 5
+    private var mobilebeatRelaunchDelay: TimeInterval = 5
+    private var wifiwatchRelaunchDelay: TimeInterval = 5
+    private var watchChargingState: WatchChargingState
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        watchChargingState = WatchChargingState(
+            observation: WatchChargingObservation.cached(from: defaults),
+            lastReading: WatchBattery.cached(from: defaults)
+        )
         super.init()
         phoneUDID = defaults.string(forKey: "phone.lastUDID")
+        watchPhoneUDID = phoneUDID
         if let data = defaults.data(forKey: "phone.readings"),
            let cached = try? PropertyListDecoder().decode([PhoneBattery].self, from: data) {
             phones = cached.filter { Date().timeIntervalSince($0.updatedAt) < DeviceRetention.timeout }
@@ -79,7 +92,7 @@ class IDeviceReader: NSObject {
         launchWifiwatch()
         // Seed success timestamps from UserDefaults so the stale check works for
         // values restored from cache before any live bartbeat update arrives.
-        let ud = UserDefaults.standard
+        let ud = defaults
         if let t = ud.object(forKey: "pad.lastSyncTime") as? Date   { lastPadSuccess = t }
         if let t = ud.object(forKey: "watch.lastSyncTime") as? Date { lastWatchSuccess = t }
         staleTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
@@ -91,6 +104,7 @@ class IDeviceReader: NSObject {
             name: NSWorkspace.didWakeNotification,
             object: nil
         )
+        scanNow()
     }
 
     @objc private func onWake() {
@@ -101,13 +115,81 @@ class IDeviceReader: NSObject {
     /// Re-query Watch via comptest. Phone/pad come from bartbeat's own poll loop.
     func scanNow() {
         guard !isQueryingWatch else { return }
-        let udid = phoneUDID
-        guard let udid else { return }
         isQueryingWatch = true
         DispatchQueue.global(qos: .utility).async { [weak self] in
             defer { DispatchQueue.main.async { [weak self] in self?.isQueryingWatch = false } }
-            self?.queryWatch(udid: udid)
+            guard let self else { return }
+            let devices = self.discoverLocalNetworkDevices()
+            if !devices.isEmpty {
+                // On macOS 27 MobileDevice no longer reports Wi-Fi devices to
+                // AMDeviceNotificationSubscribe. CoreDevice still knows them, and
+                // classic Wi-Fi lockdown can read their battery directly.
+                self.reconcilePrimaryPhone(devices)
+                for device in devices { self.pollPhoneOverWiFi(device) }
+            } else if let udid = self.watchPhoneUDID ?? self.phoneUDID {
+                self.queryWatch(udid: udid)
+            }
         }
+    }
+
+    private func reconcilePrimaryPhone(_ devices: [LocalDevice]) {
+        let phones = devices.filter { !$0.isPad }
+        guard !phones.isEmpty else { return }
+        let current = (watchPhoneUDID ?? phoneUDID)?.lowercased()
+        let chosen = phones.first { $0.udid.lowercased() == current } ?? phones[0]
+        guard chosen.udid.lowercased() != current else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            // Keep phoneUDID (and therefore widget/device IDs) stable; only the
+            // background Watch reader needs to follow the available phone.
+            self.watchPhoneUDID = chosen.udid.lowercased()
+            self.launchWifiwatch()
+        }
+    }
+
+    private func pollPhoneOverWiFi(_ device: LocalDevice) {
+        let output = run("wifiwatch", [device.udid, "--phone"], timeout: 25)
+        for line in output.components(separatedBy: "\n") where line.hasPrefix("{") {
+            handleJSON(line)
+        }
+    }
+
+    /// CoreDevice still knows Wi-Fi devices on macOS 27, while MobileDevice
+    /// notification subscriptions no longer report them. `devicectl` is a
+    /// system tool on 27; on older systems this simply returns no devices.
+    private func discoverLocalNetworkDevices() -> [LocalDevice] {
+        let tool = "/usr/bin/devicectl"
+        guard FileManager.default.isExecutableFile(atPath: tool) else { return [] }
+        let temp = (NSTemporaryDirectory() as NSString)
+            .appendingPathComponent("barttery-devices-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(atPath: temp) }
+        _ = runProcess(tool, ["list", "devices", "--json-output", temp], timeout: 20)
+        guard let data = FileManager.default.contents(atPath: temp),
+              let object = try? JSONSerialization.jsonObject(with: data),
+              let root = object as? [String: Any],
+              let result = root["result"] as? [String: Any],
+              let list = result["devices"] as? [[String: Any]] else { return [] }
+
+        var seen = Set<String>()
+        var devices: [LocalDevice] = []
+        for entry in list {
+            guard let connection = entry["connectionProperties"] as? [String: Any],
+                  connection["transportType"] as? String == "localNetwork",
+                  connection["pairingState"] as? String == "paired",
+                  let hardware = entry["hardwareProperties"] as? [String: Any],
+                  let udid = hardware["udid"] as? String,
+                  !udid.isEmpty,
+                  seen.insert(udid.lowercased()).inserted else { continue }
+            let properties = entry["deviceProperties"] as? [String: Any]
+            let name = properties?["name"] as? String ?? "Device"
+            let product = hardware["productType"] as? String ?? ""
+            devices.append(LocalDevice(
+                udid: udid,
+                name: name,
+                isPad: product.hasPrefix("iPad") || name.localizedCaseInsensitiveContains("ipad")
+            ))
+        }
+        return devices
     }
 
     /// Kill and relaunch bartbeat, then re-query Watch. Used on popup open / wake.
@@ -115,6 +197,30 @@ class IDeviceReader: NSObject {
         lastBartbeatRestart = nil
         restartBartbeat()
         scanNow()
+    }
+
+    private func scheduleBartbeatRelaunch() {
+        let delay = bartbeatRelaunchDelay
+        bartbeatRelaunchDelay = min(60, bartbeatRelaunchDelay * 2)
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            self?.launchBartbeat()
+        }
+    }
+
+    private func scheduleMobilebeatRelaunch() {
+        let delay = mobilebeatRelaunchDelay
+        mobilebeatRelaunchDelay = min(60, mobilebeatRelaunchDelay * 2)
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            self?.launchMobilebeat()
+        }
+    }
+
+    private func scheduleWifiwatchRelaunch() {
+        let delay = wifiwatchRelaunchDelay
+        wifiwatchRelaunchDelay = min(60, wifiwatchRelaunchDelay * 2)
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            self?.launchWifiwatch()
+        }
     }
 
     // MARK: - bartbeat process
@@ -151,12 +257,15 @@ class IDeviceReader: NSObject {
         proc.terminationHandler = { [weak self] _ in
             outPipe.fileHandleForReading.readabilityHandler = nil
             errPipe.fileHandleForReading.readabilityHandler = nil
-            DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
-                self?.launchBartbeat()
-            }
+            DispatchQueue.main.async { [weak self] in self?.scheduleBartbeatRelaunch() }
         }
 
-        try? proc.run()
+        do {
+            try proc.run()
+        } catch {
+            scheduleBartbeatRelaunch()
+            return
+        }
         bartbeat = proc
     }
 
@@ -181,25 +290,33 @@ class IDeviceReader: NSObject {
             while let nl = lineBuf.firstIndex(of: "\n") {
                 let line = String(lineBuf[lineBuf.startIndex..<nl])
                 lineBuf.removeSubrange(lineBuf.startIndex...nl)
-                if !line.isEmpty { self?.handle(line: line) }
+                // Do not touch lastBartbeatOutput here: mobilebeat staying alive must
+                // not hide a wedged bartbeat from the silence watchdog.
+                if !line.isEmpty {
+                    DispatchQueue.main.async { [weak self] in self?.mobilebeatRelaunchDelay = 5 }
+                    self?.handleJSON(line)
+                }
             }
         }
         errPipe.fileHandleForReading.readabilityHandler = { h in _ = h.availableData }
         proc.terminationHandler = { [weak self] _ in
             outPipe.fileHandleForReading.readabilityHandler = nil
             errPipe.fileHandleForReading.readabilityHandler = nil
-            DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
-                self?.launchMobilebeat()
-            }
+            DispatchQueue.main.async { [weak self] in self?.scheduleMobilebeatRelaunch() }
         }
-        try? proc.run()
+        do {
+            try proc.run()
+        } catch {
+            scheduleMobilebeatRelaunch()
+            return
+        }
         mobilebeat = proc
     }
 
     /// Reads the paired Watch over classic Wi-Fi lockdown, falling back to live
     /// power-source events when the iPhone refuses companion_proxy requests.
     private func launchWifiwatch() {
-        guard let udid = phoneUDID,
+        guard let udid = watchPhoneUDID ?? phoneUDID,
               !udid.isEmpty else { return }
 
         if let proc = wifiwatch, proc.isRunning {
@@ -227,7 +344,10 @@ class IDeviceReader: NSObject {
             while let nl = lineBuf.firstIndex(of: "\n") {
                 let line = String(lineBuf[lineBuf.startIndex..<nl])
                 lineBuf.removeSubrange(lineBuf.startIndex...nl)
-                if !line.isEmpty { self?.handleJSON(line) }
+                if !line.isEmpty {
+                    DispatchQueue.main.async { [weak self] in self?.wifiwatchRelaunchDelay = 5 }
+                    self?.handleJSON(line)
+                }
             }
         }
         errPipe.fileHandleForReading.readabilityHandler = { h in _ = h.availableData }
@@ -235,12 +355,15 @@ class IDeviceReader: NSObject {
         proc.terminationHandler = { [weak self] _ in
             outPipe.fileHandleForReading.readabilityHandler = nil
             errPipe.fileHandleForReading.readabilityHandler = nil
-            DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
-                self?.launchWifiwatch()
-            }
+            DispatchQueue.main.async { [weak self] in self?.scheduleWifiwatchRelaunch() }
         }
 
-        try? proc.run()
+        do {
+            try proc.run()
+        } catch {
+            scheduleWifiwatchRelaunch()
+            return
+        }
         wifiwatch = proc
         wifiwatchUDID = udid
     }
@@ -251,6 +374,7 @@ class IDeviceReader: NSObject {
             return
         }
         lastBartbeatOutput = Date()
+        bartbeatRelaunchDelay = 5
         handleJSON(line)
     }
 
@@ -299,9 +423,9 @@ class IDeviceReader: NSObject {
             let name     = json["name"] as? String
             lastPadSuccess = Date()
             if let level {
-                UserDefaults.standard.set(level, forKey: "pad.lastBattery")
-                UserDefaults.standard.set(Date(), forKey: "pad.lastSyncTime")
-                if let name, !name.isEmpty { UserDefaults.standard.set(name, forKey: "pad.lastName") }
+                defaults.set(level, forKey: "pad.lastBattery")
+                defaults.set(Date(), forKey: "pad.lastSyncTime")
+                if let name, !name.isEmpty { defaults.set(name, forKey: "pad.lastName") }
             }
             DispatchQueue.main.async { [weak self] in self?.onPadUpdate?(level, charging, name) }
 
@@ -316,14 +440,14 @@ class IDeviceReader: NSObject {
             let isPowerEvent = json["source"] as? String == "wifi-power-event"
             let now = Date()
             let reading = WatchBattery(
-                name: json["name"] as? String ?? UserDefaults.standard.string(forKey: "watch.lastName") ?? "Apple Watch",
+                name: json["name"] as? String ?? defaults.string(forKey: "watch.lastName") ?? "Apple Watch",
                 level: level, isCharging: reportedCharging ?? false, updatedAt: now
             )
             if let watch = watchChargingState.receive(reading, powerEvent: isPowerEvent,
                                                       reportedCharging: reportedCharging, at: now) {
                 if isPowerEvent, let observation = watchChargingState.observation {
-                    UserDefaults.standard.set(observation.charging, forKey: "watch.lastPowerEventCharging")
-                    UserDefaults.standard.set(observation.observedAt, forKey: "watch.lastPowerEventDate")
+                    defaults.set(observation.charging, forKey: "watch.lastPowerEventCharging")
+                    defaults.set(observation.observedAt, forKey: "watch.lastPowerEventDate")
                 }
                 publishWatch(watch)
             }
@@ -339,6 +463,7 @@ class IDeviceReader: NSObject {
     private func selectWatchPhoneIfNeeded(_ udid: String) {
         guard phoneUDID == nil, !udid.isEmpty else { return }
         phoneUDID = udid
+        if watchPhoneUDID == nil { watchPhoneUDID = udid }
         defaults.set(udid, forKey: "phone.lastUDID")
         launchWifiwatch()
     }
@@ -368,10 +493,10 @@ class IDeviceReader: NSObject {
 
     private func publishWatch(_ watch: WatchBattery) {
         lastWatchSuccess = watch.updatedAt
-        UserDefaults.standard.set(watch.level,      forKey: "watch.lastLevel")
-        UserDefaults.standard.set(watch.isCharging, forKey: "watch.lastCharging")
-        UserDefaults.standard.set(watch.name,       forKey: "watch.lastName")
-        UserDefaults.standard.set(watch.updatedAt, forKey: "watch.lastSyncTime")
+        defaults.set(watch.level,      forKey: "watch.lastLevel")
+        defaults.set(watch.isCharging, forKey: "watch.lastCharging")
+        defaults.set(watch.name,       forKey: "watch.lastName")
+        defaults.set(watch.updatedAt, forKey: "watch.lastSyncTime")
         onWatchUpdate?(watch)
     }
 
@@ -442,7 +567,7 @@ class IDeviceReader: NSObject {
 
         // Keep trying to recover when a known phone/pad hasn't synced recently,
         // even if bartbeat is still emitting non-battery noise (connected/etc).
-        let ud = UserDefaults.standard
+        let ud = defaults
         let phoneSyncAge = lastPhoneSuccess.map { now.timeIntervalSince($0) }
         let padSyncAge = (ud.object(forKey: "pad.lastSyncTime") as? Date)
             .map { now.timeIntervalSince($0) }
@@ -452,13 +577,13 @@ class IDeviceReader: NSObject {
 
         let padStale   = lastPadSuccess.map   { now.timeIntervalSince($0) > retentionTimeout } ?? false
 
-        // Watch: keep the last reading (marked out of date) for an hour.
+        // Watch: hide after the retention window without a successful query.
         if let t = lastWatchSuccess, now.timeIntervalSince(t) > retentionTimeout {
             lastWatchSuccess = nil
             DispatchQueue.main.async { [weak self] in self?.onWatchUpdate?(nil) }
         }
 
-        // iPhone / iPad: keep the last reading (marked out of date) for an hour.
+        // iPhone / iPad: hide after the retention window.
         let previousPhoneCount = phones.count + (legacyPhone == nil ? 0 : 1)
         phones.removeAll { now.timeIntervalSince($0.updatedAt) > retentionTimeout }
         if let cached = legacyPhone, now.timeIntervalSince(cached.updatedAt) > retentionTimeout {
@@ -478,7 +603,10 @@ class IDeviceReader: NSObject {
 
     @discardableResult
     private func run(_ binary: String, _ args: [String], timeout: TimeInterval = 10) -> String {
-        let path = (binDir as NSString).appendingPathComponent(binary)
+        runProcess((binDir as NSString).appendingPathComponent(binary), args, timeout: timeout)
+    }
+
+    private func runProcess(_ path: String, _ args: [String], timeout: TimeInterval) -> String {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: path)
         proc.arguments = args
@@ -487,15 +615,37 @@ class IDeviceReader: NSObject {
         proc.standardError  = err
         do {
             try proc.run()
-            let deadline = Date().addingTimeInterval(timeout)
-            while proc.isRunning, Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
-            if proc.isRunning {
-                Self.stopTimedOutHelper(proc)
-            }
-            return String(data: out.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
         } catch {
             return ""
         }
+
+        // Drain both pipes while the helper runs. Reading stdout only after exit
+        // deadlocks as soon as either pipe fills its kernel buffer.
+        let lock = NSLock()
+        var outData = Data()
+        let drain = DispatchGroup()
+        drain.enter()
+        DispatchQueue.global(qos: .utility).async {
+            let data = out.fileHandleForReading.readDataToEndOfFile()
+            lock.lock(); outData = data; lock.unlock()
+            drain.leave()
+        }
+        drain.enter()
+        DispatchQueue.global(qos: .utility).async {
+            _ = err.fileHandleForReading.readDataToEndOfFile()
+            drain.leave()
+        }
+
+        let deadline = Date().addingTimeInterval(timeout)
+        while proc.isRunning, Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
+        if proc.isRunning {
+            Self.stopTimedOutHelper(proc)
+        }
+        drain.wait()
+        lock.lock()
+        let data = outData
+        lock.unlock()
+        return String(data: data, encoding: .utf8) ?? ""
     }
 
     static func stopTimedOutHelper(_ process: Process, grace: TimeInterval = 0.5) {

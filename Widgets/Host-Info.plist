@@ -34,10 +34,17 @@
 	<true/>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Used to display Bluetooth device battery levels</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_apple-mobdev2._tcp</string>
+		<string>_remotepairing._tcp</string>
+	</array>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSInputMonitoringUsageDescription</key>
 	<string>Used to query Logitech battery level and charging state via HID++. You can deny this — the app will still show battery level via Bluetooth.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Used to read iPhone, iPad, and Apple Watch battery levels over Wi-Fi.</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 	<key>NSSupportsAutomaticTermination</key>

@@ -44,6 +44,8 @@ class AirPodsReader: NSObject, CBCentralManagerDelegate {
     private static let caseLogger = Logger(subsystem: "me.yura.barttery", category: "AirPodsCase")
     private var lastCaseDiagnostic: String?
     private var lastCaseDiagnosticAt = Date.distantPast
+    private var connectedCache = false
+    private var connectedCacheAt = Date.distantPast
 
     private struct PlistLevels {
         let left: Int?
@@ -69,6 +71,8 @@ class AirPodsReader: NSObject, CBCentralManagerDelegate {
     @objc private func bluetoothDeviceConnected(_ notification: IOBluetoothUserNotification, device: IOBluetoothDevice) {
         guard let name = device.name, name.lowercased().contains("airpod") else { return }
         DispatchQueue.main.async { [weak self] in
+            self?.connectedCache = true
+            self?.connectedCacheAt = Date()
             self?.onConnect?(name)
             self?.refreshPlist()
         }
@@ -137,7 +141,7 @@ class AirPodsReader: NSObject, CBCentralManagerDelegate {
     }
 
     private func handleAdvertisement(_ mfr: Data) {
-        guard isConnected else { return }
+        guard connectedForAdvertisements else { return }
 
         let status       = mfr[7]
         let flip         = (status & 0x20) != 0
@@ -343,6 +347,17 @@ class AirPodsReader: NSObject, CBCentralManagerDelegate {
 
     var isConnected:  Bool    { btDevice()?.isConnected() ?? false }
     var deviceName:   String? { btDevice()?.name }
+
+    /// Proximity advertisements can arrive many times per second; querying
+    /// pairedDevices()/blued on every packet is expensive on the main thread.
+    private var connectedForAdvertisements: Bool {
+        let now = Date()
+        if now.timeIntervalSince(connectedCacheAt) >= 5 {
+            connectedCache = isConnected
+            connectedCacheAt = now
+        }
+        return connectedCache
+    }
 
     func connect()    { btDevice()?.openConnection()  }
     func disconnect() { btDevice()?.closeConnection() }

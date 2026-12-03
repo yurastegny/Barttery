@@ -117,7 +117,7 @@ final class WidgetSnapshotTests: XCTestCase {
         XCTAssertNil(device.statusSymbol)
     }
 
-    func testDevicesOutliveTheStaleMarking() {
-        XCTAssertGreaterThan(DeviceRetention.timeout, WidgetBatterySnapshot.staleInterval)
+    func testDevicesAreHiddenAtTheStaleThreshold() {
+        XCTAssertEqual(DeviceRetention.timeout, WidgetBatterySnapshot.staleInterval)
     }
 }

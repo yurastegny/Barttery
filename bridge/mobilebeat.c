@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <pthread.h>
 
 #define MAX_DEVS 8
 #define POLL_S 30
@@ -284,6 +285,14 @@ static void on_device(am_device_notification_callback_info *event, void *info) {
     poll_device(slot);
 }
 
+static void *stdin_watch(void *unused) {
+    (void)unused;
+    char tmp[64];
+    while (fgets(tmp, sizeof tmp, stdin)) {}
+    CFRunLoopStop(CFRunLoopGetMain());
+    return NULL;
+}
+
 int main(void) {
     am_device_notification_t subscription = NULL;
     if (AMDeviceNotificationSubscribe(on_device, 0, 0, NULL, &subscription) != 0)
@@ -292,7 +301,12 @@ int main(void) {
     CFRunLoopTimerContext context = {0};
     CFRunLoopTimerRef timer = CFRunLoopTimerCreate(
         NULL, CFAbsoluteTimeGetCurrent() + POLL_S, POLL_S, 0, 0, poll_all, &context);
-    CFRunLoopAddTimer(CFRunLoopGetCurrent(), timer, kCFRunLoopCommonModes);
+    CFRunLoopAddTimer(CFRunLoopGetMain(), timer, kCFRunLoopCommonModes);
+
+    pthread_t watcher;
+    if (pthread_create(&watcher, NULL, stdin_watch, NULL) == 0)
+        pthread_detach(watcher);
+
     CFRunLoopRun();
     CFRelease(timer);
     return 0;
