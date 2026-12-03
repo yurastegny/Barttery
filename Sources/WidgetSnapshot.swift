@@ -64,7 +64,7 @@ struct WidgetBatterySnapshot: Codable, Equatable {
     static let staleInterval: TimeInterval = 30 * 60
     /// Periodic reload while the host app is running. Kept inside WidgetKit's
     /// daily budget; the timeline fallback below covers the app-not-running case.
-    static let refreshInterval: TimeInterval = 30 * 60
+    static let refreshInterval: TimeInterval = 25 * 60
     /// Fallback timeline cadence when the app is not running. Stale transitions
     /// are still delivered at `staleInterval` through the timeline entries.
     static let timelineFallbackInterval: TimeInterval = 90 * 60
