@@ -1,10 +1,29 @@
-<?xml version="1.0" encoding="utf-8"?>
-<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
-  <channel>
-    <title>Barttery Updates</title>
-    <link>https://github.com/yurastegny/barttery</link>
-    <description>Signed updates for Barttery.</description>
-    <language>en</language>
+<?xml version="1.0" encoding="utf-8" standalone="yes"?>
+<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
+    <channel>
+        <title>Barttery Updates</title>
+        <link>https://github.com/yurastegny/barttery</link>
+        <description>Signed updates for Barttery.</description>
+        <language>en</language>
+        <item>
+            <title>1.3.3</title>
+            <pubDate>Sat, 05 Dec 2026 23:37:56 +0500</pubDate>
+            <sparkle:version>17</sparkle:version>
+            <sparkle:shortVersionString>1.3.3</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <description sparkle:format="markdown"><![CDATA[# Barttery 1.3.3
+
+- Fix desktop widgets freezing after an app update until `chronod` was restarted. Barttery now replaces a stale widget-extension process and reloads timelines automatically.
+- Fix Input Monitoring appearing enabled but not applying after installing a differently signed build. Use **Logitech Input Monitoring… → Reset Permission…**, or accept the automatic repair prompt.
+- Keep the same Developer ID identity for installed builds so the Input Monitoring grant survives updates.
+
+Includes desktop widgets and Sparkle in-app updates. Signed with Developer ID and notarized by Apple.
+
+Apple Silicon Mac required. Widgets require macOS 14 or later; the menu bar app supports macOS 13 or later.
+]]></description>
+            <enclosure url="https://github.com/yurastegny/barttery/releases/download/v1.3.3/Barttery-1.3.3.dmg" length="8930272" type="application/octet-stream" sparkle:edSignature="pQTLd2f8Mqs4I/OUhNk+OTQ6uN4FLxjBf9di2V8+oAwWYdBlcrMQ/8mXvIfPgFZcwAV9/9tNKYMLMr8aeIaaDw=="/>
+        </item>
         <item>
             <title>1.3.2</title>
             <pubDate>Thu, 03 Dec 2026 20:49:46 +0500</pubDate>
@@ -71,14 +90,14 @@ Includes the desktop widget and Sparkle in-app updates. Signed with Developer ID
 Apple Silicon Mac required. Logitech HID++ readings require Input Monitoring permission for Barttery. Users of 1.2.0 and earlier must update manually or through Homebrew.]]></description>
             <enclosure url="https://github.com/yurastegny/barttery/releases/download/v1.3.0/Barttery-1.3.0.dmg" length="8868890" type="application/octet-stream" sparkle:edSignature="5UXZN3XvdBTskCP+TA/6fnJC8Ul0fMPI6TfYB9rt3oFHkgYqnxrNq6aQpYVs1uoMPaGUR7h2kZqYyPHGoKTDBw=="/>
         </item>
-    <item>
-      <title>1.2.5</title>
-      <pubDate>Thu, 26 Nov 2026 10:54:12 +0500</pubDate>
-      <sparkle:version>10</sparkle:version>
-      <sparkle:shortVersionString>1.2.5</sparkle:shortVersionString>
-      <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
-      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-      <description sparkle:format="markdown"><![CDATA[# Barttery 1.2.5
+        <item>
+            <title>1.2.5</title>
+            <pubDate>Thu, 26 Nov 2026 10:54:12 +0500</pubDate>
+            <sparkle:version>10</sparkle:version>
+            <sparkle:shortVersionString>1.2.5</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <description sparkle:format="markdown"><![CDATA[# Barttery 1.2.5
 
 - Fixes a crash on macOS 27 when nearby Apple devices (AirPods, iPhone, iPad) sent Bluetooth proximity advertisements.
 - Widgets now refresh their device list promptly when devices appear or disappear, without exhausting WidgetKit's refresh budget.
@@ -88,16 +107,16 @@ Apple Silicon Mac required. Logitech HID++ readings require Input Monitoring per
 Includes the desktop widget and Sparkle in-app updates. Signed with Developer ID and notarized by Apple.
 
 Logitech HID++ readings require Input Monitoring permission for Barttery. Users of 1.2.0 and earlier must update manually or through Homebrew.]]></description>
-      <enclosure url="https://github.com/yurastegny/barttery/releases/download/v1.2.5/Barttery-1.2.5.dmg" length="8820900" type="application/octet-stream" sparkle:edSignature="Zy18ga4K1GLzhx7nSKFpcgcUS1XY93eJBbPuqyaPrWgaA/GA1V40Em4j+FF6CD5NGvi89ZmOYlm6beFPGsWPAA=="/>
-    </item>
-    <item>
-      <title>1.2.4</title>
-      <pubDate>Mon, 16 Nov 2026 21:40:07 +0500</pubDate>
-      <sparkle:version>9</sparkle:version>
-      <sparkle:shortVersionString>1.2.4</sparkle:shortVersionString>
-      <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
-      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-      <description sparkle:format="markdown"><![CDATA[# Barttery 1.2.4
+            <enclosure url="https://github.com/yurastegny/barttery/releases/download/v1.2.5/Barttery-1.2.5.dmg" length="8820900" type="application/octet-stream" sparkle:edSignature="Zy18ga4K1GLzhx7nSKFpcgcUS1XY93eJBbPuqyaPrWgaA/GA1V40Em4j+FF6CD5NGvi89ZmOYlm6beFPGsWPAA=="/>
+        </item>
+        <item>
+            <title>1.2.4</title>
+            <pubDate>Mon, 16 Nov 2026 21:40:07 +0500</pubDate>
+            <sparkle:version>9</sparkle:version>
+            <sparkle:shortVersionString>1.2.4</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <description sparkle:format="markdown"><![CDATA[# Barttery 1.2.4
 
 - Adds HID++ battery support for MX Vertical devices reporting Bluetooth product ID `0xB020`. Thanks to @thoemmi.
 - Replaces the header Refresh button with the current app version, linking to the GitHub repository without changing the cursor on hover.
@@ -108,16 +127,16 @@ Includes the desktop widget and Sparkle in-app updates.
 
 Logitech HID++ readings require Input Monitoring permission for Barttery. Users of 1.2.0 and earlier must update manually or through Homebrew.
 ]]></description>
-      <enclosure url="https://github.com/yurastegny/barttery/releases/download/v1.2.4/Barttery-1.2.4.dmg" length="8811306" type="application/octet-stream" sparkle:edSignature="OnkkXdG+28v+glBhKsfTD9ovYvpfuDTxiNuiIJT9XC0l30AdMIaPOQNAmtXI8t5rPRSHpANKbehVrMX0tkbMBQ=="/>
-    </item>
-    <item>
-      <title>1.2.3</title>
-      <pubDate>Fri, 13 Nov 2026 03:58:00 +0500</pubDate>
-      <sparkle:version>8</sparkle:version>
-      <sparkle:shortVersionString>1.2.3</sparkle:shortVersionString>
-      <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
-      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-      <description sparkle:format="markdown"><![CDATA[# Barttery 1.2.3
+            <enclosure url="https://github.com/yurastegny/barttery/releases/download/v1.2.4/Barttery-1.2.4.dmg" length="8811306" type="application/octet-stream" sparkle:edSignature="OnkkXdG+28v+glBhKsfTD9ovYvpfuDTxiNuiIJT9XC0l30AdMIaPOQNAmtXI8t5rPRSHpANKbehVrMX0tkbMBQ=="/>
+        </item>
+        <item>
+            <title>1.2.3</title>
+            <pubDate>Fri, 13 Nov 2026 03:58:00 +0500</pubDate>
+            <sparkle:version>8</sparkle:version>
+            <sparkle:shortVersionString>1.2.3</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <description sparkle:format="markdown"><![CDATA[# Barttery 1.2.3
 
 - Fixes Logitech charging-only responses and keeps the lightning indicator visible for a fully charged device reporting its full-on-charger status, including at 100%.
 - Improves Apple Watch charger-transition monitoring without trusting stale registry flags or expiring state during an uninterrupted live event stream.
@@ -128,16 +147,16 @@ Logitech HID++ readings require Input Monitoring permission for Barttery. Users 
 
 Users of 1.2.0 and earlier must update manually or through Homebrew.
 ]]></description>
-      <enclosure url="https://github.com/yurastegny/barttery/releases/download/v1.2.3/Barttery-1.2.3.dmg" length="8811022" type="application/octet-stream" sparkle:edSignature="KO/HCFwZO7S0d+oj34oYg+SbIzzD4dO5e5jUybaju7cfWbmShd+LgpoS1i+Ha3z4VsrQp9kFF28PSXQVNa+ECw=="/>
-    </item>
-    <item>
-      <title>1.2.1</title>
-      <pubDate>Sun, 01 Nov 2026 22:34:54 +0500</pubDate>
-      <sparkle:version>5</sparkle:version>
-      <sparkle:shortVersionString>1.2.1</sparkle:shortVersionString>
-      <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
-      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-      <description sparkle:format="markdown"><![CDATA[# Barttery 1.2.1
+            <enclosure url="https://github.com/yurastegny/barttery/releases/download/v1.2.3/Barttery-1.2.3.dmg" length="8811022" type="application/octet-stream" sparkle:edSignature="KO/HCFwZO7S0d+oj34oYg+SbIzzD4dO5e5jUybaju7cfWbmShd+LgpoS1i+Ha3z4VsrQp9kFF28PSXQVNa+ECw=="/>
+        </item>
+        <item>
+            <title>1.2.1</title>
+            <pubDate>Sun, 01 Nov 2026 22:34:54 +0500</pubDate>
+            <sparkle:version>5</sparkle:version>
+            <sparkle:shortVersionString>1.2.1</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <description sparkle:format="markdown"><![CDATA[# Barttery 1.2.1
 
 - Adds Sparkle in-app updates. When an update is found, **Update Available…** appears below **Launch at Login**. Click it to review and install the update.
 - Adds a Liquid Glass application icon for macOS 26 and later, with a static fallback for older macOS versions.
@@ -145,7 +164,7 @@ Users of 1.2.0 and earlier must update manually or through Homebrew.
 
 Version 1.2.0 users must install this release manually or through Homebrew to enable future in-app updates.
 ]]></description>
-      <enclosure url="https://github.com/yurastegny/barttery/releases/download/v1.2.1/Barttery-1.2.1.dmg" length="8789703" type="application/octet-stream" sparkle:edSignature="bp7LNFHiPv6huWdp9w6Fy093pTLUPaVR3Jy+vLdvVSID+HCVglLHASyvrzigCELAZTyZmaFjftk9UZ7PcZPVAg=="/>
-    </item>
-  </channel>
+            <enclosure url="https://github.com/yurastegny/barttery/releases/download/v1.2.1/Barttery-1.2.1.dmg" length="8789703" type="application/octet-stream" sparkle:edSignature="bp7LNFHiPv6huWdp9w6Fy093pTLUPaVR3Jy+vLdvVSID+HCVglLHASyvrzigCELAZTyZmaFjftk9UZ7PcZPVAg=="/>
+        </item>
+    </channel>
 </rss>
