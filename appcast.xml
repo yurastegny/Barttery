@@ -15,8 +15,8 @@
             <description sparkle:format="markdown"><![CDATA[# Barttery 1.3.3
 
 - Fix desktop widgets freezing after an app update until `chronod` was restarted. Barttery now replaces a stale widget-extension process and reloads timelines automatically.
-- Fix Input Monitoring appearing enabled but not applying after installing a differently signed build. Use **Logitech Input Monitoring… → Reset Permission…**, or accept the automatic repair prompt.
-- Keep the same Developer ID identity for installed builds so the Input Monitoring grant survives updates.
+- Fix Input Monitoring appearing enabled but not applying after reinstalling a differently signed build. Use **Logitech Input Monitoring… → Reset Permission…**, or accept the automatic repair prompt.
+- Detect a lost Input Monitoring grant even when System Settings still shows the toggle as enabled.
 
 Includes desktop widgets and Sparkle in-app updates. Signed with Developer ID and notarized by Apple.
 
