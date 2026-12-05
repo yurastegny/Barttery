@@ -62,15 +62,25 @@ class LogitechReader {
         return supportedPIDs.values.first { normalized($0) == key }
     }
 
-    private static let skippedKey = "logitech.inputMonitoring.skipped"
-
     func startMonitoring() {
         timer?.invalidate()
-        let access = IOHIDCheckAccess(kIOHIDRequestTypeListenEvent)
-        if access == kIOHIDAccessTypeUnknown,
-           !UserDefaults.standard.bool(forKey: Self.skippedKey) {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
-                self?.requestPermissionWithExplanation()
+        let identityChanged = InputMonitoringPermission.recordSigningIdentity()
+        if InputMonitoringPermission.status == .granted {
+            InputMonitoringPermission.rememberGrant()
+        }
+        let shouldOfferRepair = InputMonitoringPermission.shouldOfferRepairNow(
+            identityChanged: identityChanged)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+            guard let self, !InputMonitoringPermission.isSkipped else { return }
+            switch InputMonitoringPermission.status {
+            case .unknown:
+                self.requestPermissionWithExplanation()
+            case .denied where shouldOfferRepair:
+                // macOS still lists Barttery as enabled, but the grant belongs
+                // to the previous signing identity. Offer the remove/re-add fix.
+                InputMonitoringPermission.presentRepairAlert(automatic: true)
+            case .denied, .granted:
+                break
             }
         }
         readDevices()
@@ -80,7 +90,7 @@ class LogitechReader {
     }
 
     private func requestPermissionWithExplanation() {
-        guard IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) != kIOHIDAccessTypeGranted else {
+        guard InputMonitoringPermission.status != .granted else {
             readDevices()
             return
         }
@@ -91,10 +101,10 @@ class LogitechReader {
         alert.addButton(withTitle: "Skip")
         alert.alertStyle = .informational
         if alert.runModal() == .alertFirstButtonReturn {
-            IOHIDRequestAccess(kIOHIDRequestTypeListenEvent)
+            InputMonitoringPermission.requestAccess()
             readDevices()
         } else {
-            UserDefaults.standard.set(true, forKey: Self.skippedKey)
+            InputMonitoringPermission.skip()
         }
     }
 

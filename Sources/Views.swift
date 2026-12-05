@@ -33,6 +33,7 @@ struct MenuContentView: View {
     @ObservedObject private var updater = AppUpdater.shared
     @State private var contentHeight: CGFloat = 0
     @State private var editing = false
+    @State private var inputMonitoringGranted = InputMonitoringPermission.isGranted
 
     var body: some View {
         let fitted = contentHeight > 1 ? min(contentHeight, Self.maxPopupHeight) : nil
@@ -61,6 +62,7 @@ struct MenuContentView: View {
             }
         }
         .background(MenuBarWindowHeightAnimator(height: fitted ?? 0))
+        .onAppear { inputMonitoringGranted = InputMonitoringPermission.isGranted }
         .onDisappear { editing = false }
     }
 
@@ -140,6 +142,24 @@ struct MenuContentView: View {
             .font(.system(size: 14, weight: .regular))
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
+
+            if !inputMonitoringGranted {
+                Button {
+                    InputMonitoringPermission.presentRepairAlert(automatic: false)
+                } label: {
+                    HStack {
+                        Text("Logitech Input Monitoring…")
+                        Spacer()
+                        Image(systemName: "exclamationmark.triangle")
+                            .foregroundColor(.secondary)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 14, weight: .regular))
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+            }
 
             if updater.isUpdateAvailable {
                 Button {

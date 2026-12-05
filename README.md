@@ -29,10 +29,19 @@ Notifications — get alerted when any device drops to 20%, or reaches 80% / 100
 Logitech HID++ battery and charging status are polled every 15 seconds, as well as
 when opening the popup and after wake. A Developer ID signature does not bypass
 Input Monitoring: grant access to the installed Barttery app, then quit and reopen
-it if macOS requests a restart. If access stops working after switching from an
-ad-hoc build to Developer ID signing (or changing the bundle identifier), remove
-the old Barttery entry in Input Monitoring and add the new app from Applications.
-Keep the same bundle identifier and signing team for subsequent releases.
+it if macOS requests a restart.
+
+macOS ties the Input Monitoring grant to the app's code-signing identity. Replacing
+the installed app with a build signed by a different certificate (for example, an
+Apple Development build over the Developer ID release) changes that identity.
+System Settings can still show Barttery as enabled, but the old grant no longer
+applies. Keep the same bundle identifier, signing team, and certificate for every
+build you install. If the menu shows **Logitech Input Monitoring…**, use **Reset
+Permission…** there: it clears only Barttery's stale grant, then reopens the app so
+macOS can ask again. This is the same fix as removing and re-adding Barttery in
+System Settings, without the manual steps. Barttery also offers this automatically
+once when it detects a changed signing identity or a previously granted access that
+macOS no longer honors.
 
 If a HID++ query fails, recent readings are retained for up to two minutes, then
 available BLE readings are used instead. BLE battery percentages alone cannot
@@ -166,6 +175,14 @@ The automatic order is Mac, iPhone, iPad, AirPods, AirPods case, Apple Watch, th
 accessories. The first one, four, or eight available entries are shown, depending
 on the variant. The single-device widget currently uses the first available device.
 
+After an app update or reinstall, macOS can keep the previous widget-extension
+process running even though the bundle on disk has changed. `chronod` then rejects
+every new timeline with `Bundle version did not match` / `CHSErrorDomain 1050`, so
+the widget freezes on old data. On the first launch of a new build, or when the
+installed extension executable changes, Barttery verifies and terminates only its
+own stale widget-extension process, then reloads the timelines. If a widget still
+looks stale, the manual fallback is `killall BartteryWidget` (not `chronod`).
+
 ### Build with the widget
 
 The `make build` / `make dmg` workflow **does not include the widget**. The widget
@@ -185,9 +202,14 @@ build uses Xcode and [XcodeGen](https://github.com/yonaskolb/XcodeGen):
 
 Command-line signed build: `make widgets TEAM=YOUR_TEAM_ID` (Apple Silicon, matching
 the bundled device helpers). Output: `.build/xcode/Build/Products/Release/Barttery.app`.
-The `make dmg` recipe builds the non-widget version; it does not package this Xcode
-output. For public widget distribution, use appropriate Developer ID signing,
-App Group provisioning, and notarization.
+This local build uses **Apple Development** signing. Installing it over the
+**Developer ID** release changes the app's signing identity, so macOS may keep the
+old Input Monitoring toggle while denying the new copy; Barttery detects this and
+offers **Reset Permission…**. Use the Developer ID archive/export flow for builds
+that should preserve the installed grant. The `make dmg` recipe builds the
+non-widget version; it does not package this Xcode output. For public widget
+distribution, use appropriate Developer ID signing, App Group provisioning, and
+notarization.
 
 Checks without a signing account: `make widgets-check`, `swift test`, and
 `make widget-preview` (renders fresh, stale, and empty states into

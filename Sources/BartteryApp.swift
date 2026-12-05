@@ -11,6 +11,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
+        // macOS can keep an old widget extension mapped after the app bundle is
+        // replaced; chronod then rejects timelines until that process exits.
+        WidgetExtensionRecovery.recoverIfNeeded()
         AppUpdater.shared.start()
     }
 }
